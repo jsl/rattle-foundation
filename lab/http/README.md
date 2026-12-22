@@ -19,13 +19,14 @@ Replace the output path with a writable path outside the checkout. Set TMPDIR to
 
 Seven synthetic HTTP/1.1 requests reconstruct the method, headers and payload shape seen behind a local nginx 1.24 reverse proxy with request buffering disabled. All hosts and bodies are examples. GET, HEAD, empty POST, fixed and chunked POST and PUT exercise three body representations.
 
+- Check ten direct framing decisions, including agreeing lengths with different spellings, conflicting lengths, and precedence between malformed and unsupported inputs.
 - Check each partial request head, the exact head length, method, path, query, Host and framing. Check the 16 KiB boundary separately.
 - Split each chunked seed at every byte, including both ends. Check the decoded bytes and that a following request stays untouched.
 - Vary field order, case, optional whitespace, coding capitalization and Accept with a deterministic generator. Sample a partial head and, for chunked bodies, a split on every variation. Each seed gets 1,000 variations by default or 300,000 with `--full` (2.1 million total). This is a bounded set of legal examples. No claim of exhaustive protocol coverage or testing nginx itself.
 
 ## Timings
 
-With `--base`, the runner measures 12 pairs by default. Change this with `--pairs` and a positive even count. The order reverses within each two pairs. The harness uses optimized rustc builds, one codegen unit and the same inputs on both sides. Each process warms up before timing and checks returned values. Startup and compilation are excluded.
+With `--base`, the runner measures 12 pairs by default. Change this with `--pairs` and a positive even count. The order reverses within each two pairs. The harness uses optimized rustc builds, one codegen unit and the same inputs on both sides. Each process warms up before timing and checks successful completion. Startup and compilation are excluded.
 
 JSON includes commit IDs, compiler, CPU affinity where available, executable hashes and the raw samples. Each summary gives median nanoseconds per call and the median of paired candidate/base ratios. Below 1 favors the candidate. `parse_*` times complete head parsing including framing, `frame_*` times the separate framing call on an existing request. The remaining cases time decoder creation and a whole feed for 64 KiB, one byte, trailers or 64 small chunks.
 

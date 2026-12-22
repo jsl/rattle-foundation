@@ -51,6 +51,37 @@ fn boundaries() {
         }
     }
 }
+// Test the public method separately from the head reader that calls it.
+fn framing_cases() -> usize {
+    use Framing::{Chunked, Length};
+    use Refused::{Malformed, Unsupported};
+    let length = "Content-Length";
+    let coding = "Transfer-Encoding";
+    let cases: &[(&[(&str, &str)], Result<Framing, Refused>)] = &[
+        (&[], Ok(Length(0))),
+        (&[(length, "04"), (length, "4")], Ok(Length(4))),
+        (&[(length, "5"), (length, "4")], Err(Malformed)),
+        (&[(length, "")], Err(Malformed)),
+        (&[(length, "18446744073709551616")], Err(Malformed)),
+        (&[(coding, "Chunked")], Ok(Chunked)),
+        (&[(coding, "gzip")], Err(Unsupported)),
+        (&[(coding, "gzip, chunked")], Err(Unsupported)),
+        (&[(coding, "chunked, gzip")], Err(Malformed)),
+        (&[(coding, "gzip"), (length, "0")], Err(Malformed)),
+    ];
+    let Parsed::Done(mut request, _) = parse(NEXT).unwrap() else {
+        panic!()
+    };
+    for (fields, expected) in cases {
+        request.headers = fields
+            .iter()
+            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        assert_eq!(request.framing(), *expected, "{fields:?}");
+    }
+    cases.len()
+}
+
 fn main() {
     let count: usize = std::env::args().nth(1).unwrap().parse().unwrap();
     assert!((1..=300000).contains(&count));
@@ -58,6 +89,7 @@ fn main() {
     let mut prefixes = 0;
     let mut split_checks = 0;
     boundaries();
+    let classifications = framing_cases();
     // Synthetic reconstruction of the seven requests observed on the backend.
     for (method, mode) in [
         ("GET", "none"),
@@ -164,5 +196,5 @@ fn main() {
             }
         }
     }
-    println!("seeds=7 variants={} partial_prefixes={prefixes} exhaustive_body_splits={split_checks} sampled_body_splits={}",7*count,2*count);
+    println!("classifications={classifications} seeds=7 variants={} partial_prefixes={prefixes} exhaustive_body_splits={split_checks} sampled_body_splits={}",7*count,2*count);
 }
