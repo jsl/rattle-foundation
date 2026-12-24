@@ -62,6 +62,23 @@ pub extern "win64" fn thread_start(parameter: usize) -> u32 { .. }
 
 An import can end its parameters with `...` as for `"C"`. A block of `"win64"` must be `unsafe`. No other convention of Windows (`"win32"`, `"stdcall"`, `"fastcall"`) is accepted. The tests that follow Microsoft's rules run on Linux, with a C compiler's `ms_abi`: [`tests/ffi/win64`](../../../../tests/ffi/win64) and [`tests/errors/foreign`](../../../../tests/errors/foreign).
 
+### `#[link(..)]`
+
+```rattle
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    fn WSAPoll(fds: *mut PollFd, count: u32, timeout: i32) -> i32;
+}
+```
+
+As in Rust, a block of `"C"`, `"system"` or `"win64"` can name the library of its functions. The name is checked and then dropped: a build for Windows takes the functions of a `"win64"` block from the closed list of Windows functions and those of a `"C"` block from the DLL of `--image`, and a build for Linux takes all of them from the image. So what a name could promise and not keep is refused:
+
+- In a build for Windows, a `"win64"` (or `"system"`) block has to name a library of the closed list: `bcryptprimitives`, `iphlpapi`, `kernel32` or `ws2_32`, in capitals or not, and without `.dll`. The function may be in another one of them, as in Rust. Functions of your own DLL go in a `"C"` block, whose name can be any.
+- `kind = "raw-dylib"` binds the functions to the library that it names, so the list has to have each of them in that one. It is for these blocks only, once on each.
+- `kind = "dylib"` is the same as no kind. Other kinds and `modifiers` are refused.
+
+The tests are [`tests/errors/foreign/link.rt`](../../../../tests/errors/foreign/link.rt), and `link/` and `windows/raw_sockets.rt` in `tests/unproved/std_windows`.
+
 ### `"system"`
 
 ```rattle

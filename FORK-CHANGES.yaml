@@ -159,6 +159,14 @@ files:
   - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); The messages name `\"system\"` among the accepted ABIs (#886); the message for a misplaced `#[kernel]`"}
   - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); an error for a `PartialOrd` that is derived before `Ord`; an error for a derive whose name is imported for another trait"}
   - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "`ForeignError::Variadic` (#879)"}
+  - {"path": "rattle/compiler/resolve/BUILD.bazel", "change": "edited", "why": "Name the copy of the list of Windows imports and the error that names its DLLs, for the test that compares them (#416)"}
+  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`link` is an attribute (#416)"}
+  - {"path": "rattle/compiler/resolve/src/collect/foreign.rt", "change": "edited", "why": "Check `#[link(..)]` on a block, and the functions of a `raw-dylib` one (#416)"}
+  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Three errors of `#[link(..)]`, and one for what it does not support yet (#416)"}
+  - {"path": "rattle/third_party/rust/compiler/resolve/src/collect.rt", "change": "edited", "why": "The modules `libraries` and `known_imports` (#416)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "What `#[link(..)]` means (#416)"}
+  - {"path": "rattle/reference/src/Names/Attributes.antt", "change": "edited", "why": "`link` is a known attribute (#416)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`#[link(..)]` is no longer refused as a whole (#416)"}
   - {"path": "rattle/compiler/resolve/src/headers.rt", "change": "edited", "why": "Export `function_abi` for pointer types (#294); A `static mut X: T` is a static of type `UnsafeCell<T>` (#227); Re-export `Convention` (#886)"}
   - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294); `\"system\"` is `\"win64\"` for a Windows build and `\"C\"` for any other (#886); `#[kernel]` exports a function under its own name with the C ABI"}
   - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294)"}

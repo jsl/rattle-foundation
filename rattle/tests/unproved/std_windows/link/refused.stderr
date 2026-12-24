@@ -1,0 +1,37 @@
+error: Windows' own functions come from `bcryptprimitives`, `iphlpapi`, `kernel32` and `ws2_32`. To call any other library, declare its functions in an `extern "C"` block and give the link its DLL with `--image`
+ --> refused.rt:7:3
+  |
+7 | #[link(name = "mylib")]
+  |   ^^^^
+
+error: Windows' own functions come from `bcryptprimitives`, `iphlpapi`, `kernel32` and `ws2_32`. To call any other library, declare its functions in an `extern "C"` block and give the link its DLL with `--image`
+  --> refused.rt:12:3
+   |
+12 | #[link(name = "mylib", kind = "raw-dylib")]
+   |   ^^^^
+
+error: this function isn't in the list of those that a program may import from the block's `raw-dylib` library
+  --> refused.rt:21:8
+   |
+21 |     fn closesocket(socket: usize) -> i32;
+   |        ^^^^^^^^^^^
+
+error: only an `extern "system"` or `"win64"` block in a build for Windows can have the kind `raw-dylib`, and only once
+  --> refused.rt:25:3
+   |
+25 | #[link(name = "kernel32", kind = "raw-dylib")]
+   |   ^^^^
+
+error: only an `extern "system"` or `"win64"` block in a build for Windows can have the kind `raw-dylib`, and only once
+  --> refused.rt:31:3
+   |
+31 | #[link(name = "ws2_32", kind = "raw-dylib")]
+   |   ^^^^
+
+error: Windows' own functions come from `bcryptprimitives`, `iphlpapi`, `kernel32` and `ws2_32`. To call any other library, declare its functions in an `extern "C"` block and give the link its DLL with `--image`
+  --> refused.rt:34:3
+   |
+34 | #[link(name = "kernel32.dll")]
+   |   ^^^^
+
+found 6 errors

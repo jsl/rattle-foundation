@@ -1,0 +1,28 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::os::windows::io`: the sockets of `std::net` as Windows' `SOCKET`s, for a program that calls Winsock itself.
+//! A `SOCKET` is a kernel handle, and a descriptor holds its low 32 bits (see `handle.rt`).
+
+use crate::net::{TcpListener, TcpStream, UdpSocket};
+use crate::os::fd::AsRawFd;
+
+/// `SOCKET` of `winsock2.h`.
+pub type RawSocket = u64;
+
+pub trait AsRawSocket {
+    /// The socket stays the owner's, which closes it.
+    fn as_raw_socket(&self) -> RawSocket;
+}
+
+macro_rules! socket_impls {
+    ($($T:ident)*) => {
+        $(impl AsRawSocket for $T {
+            fn as_raw_socket(&self) -> RawSocket {
+                (self.as_raw_fd() as i64).cast_unsigned()
+            }
+        })*
+    };
+}
+
+socket_impls! { TcpStream TcpListener UdpSocket }

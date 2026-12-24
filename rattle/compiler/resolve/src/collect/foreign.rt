@@ -4,6 +4,7 @@
 //! The items of an `extern` block, which belong to the module around it.
 
 use crate::attributes::{Attributes, check_marks_agree, check_on_item, find, refuse, string};
+use crate::collect::libraries::{self, check_block};
 use crate::collect::{Collector, Declared, Kind, bind, visibility};
 use crate::definitions::Home;
 use crate::error::Outcome;
@@ -40,6 +41,8 @@ struct Block<'s> {
     is_linked: bool,
     is_unsafe: bool,
     is_win64: bool,
+    /// The library of a `#[link(kind = "raw-dylib")]`, which has to have every function of the block.
+    raw_library: Option<&'s str>,
 }
 
 impl<'a, 's> Collector<'a, 's> {
@@ -170,12 +173,18 @@ impl<'s> Block<'s> {
             ))?),
             _ => return Err((span, Error::Unsupported(Feature::Abi))),
         };
-        check_only(attributes, rust_path.and(Some("rust_path")), Kind::Other)?;
+        let raw_library = if rust_path.is_none() && !is_linked {
+            check_block(attributes, is_windows, is_win64)?
+        } else {
+            check_only(attributes, rust_path.and(Some("rust_path")), Kind::Other)?;
+            None
+        };
         Ok(Block {
             rust_path,
             is_linked,
             is_unsafe,
             is_win64,
+            raw_library,
         })
     }
 
@@ -214,7 +223,15 @@ impl<'s> Block<'s> {
                 check_marks(attributes)?;
                 Implementation::Linked
             }
-            None => Implementation::C(link_name(attributes, name)?),
+            None => {
+                let symbol = link_name(attributes, name)?;
+                if let Some(library) = self.raw_library
+                    && !libraries::has(library, symbol.as_str())
+                {
+                    return Err((name.span(), Error::Foreign(ForeignError::NotInLibrary)));
+                }
+                Implementation::C(symbol)
+            }
         };
         let is_unsafe = self.is_unsafe && !item.is_safe();
         Ok(Foreign::Function {

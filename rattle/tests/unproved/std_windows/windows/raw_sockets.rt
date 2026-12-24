@@ -1,0 +1,75 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::os::windows::io`, by way of the `prelude`, and `#[link(..)]`, run on Windows: Winsock itself takes the
+//! sockets of `std::net`. rustc compiles this file too, and there it passes as well. It prints `raw sockets ok`, or
+//! exits with the number of the first check that failed.
+
+use std::io::Write;
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::os::windows::prelude::*;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PollFd {
+    socket: usize,
+    events: i16,
+    revents: i16,
+}
+
+const POLLRDNORM: i16 = 0x100;
+
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    fn WSAPoll(fds: *mut PollFd, count: u32, timeout: i32) -> i32;
+    fn getsockname(socket: usize, name: *mut u8, size: *mut i32) -> i32;
+}
+
+#[link(name = "bcryptprimitives", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn ProcessPrng(data: *mut u8, count: usize) -> i32;
+}
+
+fn check(number: i32, is_right: bool) {
+    if !is_right {
+        println!("check {number} failed");
+        std::process::exit(number);
+    }
+}
+
+/// The port that Winsock has for the socket. It is the third and fourth byte of an IPv4 address.
+fn port(socket: RawSocket) -> u16 {
+    let (mut name, mut size) = ([0u8; 16], 16i32);
+    let result = unsafe { getsockname(socket as usize, name.as_mut_ptr(), &mut size) };
+    if result == 0 { u16::from_be_bytes([name[2], name[3]]) } else { 0 }
+}
+
+/// How many sockets can be read within `timeout` milliseconds, which is 0 or 1 here.
+fn readable(socket: RawSocket, timeout: i32) -> i32 {
+    let mut fd = PollFd { socket: socket as usize, events: POLLRDNORM, revents: 0 };
+    unsafe { WSAPoll(&mut fd, 1, timeout) }
+}
+
+fn main() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    check(1, port(listener.as_raw_socket()) == address.port());
+    check(2, readable(listener.as_raw_socket(), 0) == 0);
+
+    let mut client = TcpStream::connect(address).unwrap();
+    check(3, port(client.as_raw_socket()) == client.local_addr().unwrap().port());
+    check(4, readable(listener.as_raw_socket(), 5000) == 1);
+    let (server, _) = listener.accept().unwrap();
+    check(5, readable(server.as_raw_socket(), 0) == 0);
+    client.write_all(b"x").unwrap();
+    check(6, readable(server.as_raw_socket(), 5000) == 1);
+    check(7, server.as_raw_socket() != client.as_raw_socket());
+
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    check(8, port(udp.as_raw_socket()) == udp.local_addr().unwrap().port());
+
+    let mut bytes = [0u8; 32];
+    check(9, unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) } != 0);
+    check(10, bytes != [0; 32]);
+    println!("raw sockets ok");
+}

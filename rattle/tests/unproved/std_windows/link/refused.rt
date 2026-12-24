@@ -1,0 +1,37 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What `#[link(..)]` refuses in a build for Windows.
+
+// The list has a `send`, which is not the one of this library.
+#[link(name = "mylib")]
+unsafe extern "system" {
+    fn send(socket: usize, data: *const u8, count: i32, flags: i32) -> i32;
+}
+
+#[link(name = "mylib", kind = "raw-dylib")]
+unsafe extern "win64" {
+    fn recv(socket: usize, data: *mut u8, count: i32, flags: i32) -> i32;
+}
+
+// One function of this library, and one of another.
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetCurrentProcessId() -> u32;
+    fn closesocket(socket: usize) -> i32;
+}
+
+// A DLL of `--image` is not bound by name.
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "C" {
+    fn mine() -> i32;
+}
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+#[link(name = "ws2_32", kind = "raw-dylib")]
+unsafe extern "system" {}
+
+#[link(name = "kernel32.dll")]
+unsafe extern "system" {}
+
+fn main() {}

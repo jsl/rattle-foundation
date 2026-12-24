@@ -192,6 +192,9 @@ pub enum ForeignError {
     InvalidMarker,
     CannotCross,
     Variadic,
+    UnknownLibrary,
+    MisplacedRawLibrary,
+    NotInLibrary,
 }
 
 /// In an impl's header or name.
@@ -231,6 +234,7 @@ pub enum Feature {
     DynAtTwoLifetimes,
     RequiredResult,
     ForeignStatic,
+    LinkArgument,
     FunctionAbi,
     ImplImportInBody,
     ItemInConstant,
@@ -533,6 +537,12 @@ impl ForeignError {
             ForeignError::CannotCross => "foreign code can't take or return this type",
             ForeignError::Variadic =>
                 "`...` can end only the parameters of an import in an `unsafe extern \"C\"` or `\"win64\"` block, after another parameter, and the import can't be `safe`",
+            ForeignError::UnknownLibrary =>
+                "Windows' own functions come from `bcryptprimitives`, `iphlpapi`, `kernel32` and `ws2_32`. To call any other library, declare its functions in an `extern \"C\"` block and give the link its DLL with `--image`",
+            ForeignError::MisplacedRawLibrary =>
+                "only an `extern \"system\"` or `\"win64\"` block in a build for Windows can have the kind `raw-dylib`, and only once",
+            ForeignError::NotInLibrary =>
+                "this function isn't in the list of those that a program may import from the block's `raw-dylib` library",
         }
     }
 }
@@ -596,6 +606,7 @@ impl Feature {
                 "a required method that is `async` or returns `impl Trait`, with a const parameter or a bound that mentions its trait's parameters",
             Feature::FunctionAbi => "an `extern fn` whose ABI isn't \"C\", \"system\" or \"win64\"",
             Feature::ForeignStatic => "statics in `extern` blocks",
+            Feature::LinkArgument => "a `#[link(..)]` with `modifiers`, `wasm_import_module` or a kind other than `dylib` and `raw-dylib`",
             Feature::MutableStatic => "a `#[thread_local]` `static mut`",
             Feature::ItemInConstant => "an item in a constant expression",
             Feature::AssociatedBound => "a bound on an associated type here",

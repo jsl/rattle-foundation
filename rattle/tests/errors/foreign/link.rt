@@ -1,0 +1,70 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What `#[link(..)]` refuses in a build for Linux. One for Windows refuses other names: `tests/unproved/std_windows/link`.
+
+#[link(name = "c")]
+#[link(name = "m", kind = "dylib")]
+unsafe extern "C" {}
+
+#[link]
+unsafe extern "C" {}
+
+#[link(kind = "dylib")]
+unsafe extern "C" {}
+
+#[link(name = "")]
+unsafe extern "C" {}
+
+#[link(name = "a", name = "b")]
+unsafe extern "C" {}
+
+#[link(name = "a", kind = "dylib", kind = "dylib")]
+unsafe extern "C" {}
+
+#[link = "a"]
+unsafe extern "C" {}
+
+#[link("a")]
+unsafe extern "C" {}
+
+#[link(name = "a", kind = "unknown")]
+unsafe extern "C" {}
+
+#[link(name = "a", kind = "static")]
+unsafe extern "C" {}
+
+#[link(name = "a", modifiers = "+whole-archive")]
+unsafe extern "C" {}
+
+#[link(name = "a", kind = "raw-dylib", modifiers = "+verbatim")]
+unsafe extern "C" {}
+
+#[link(name = "a", kind = "raw-dylib")]
+unsafe extern "C" {}
+
+// In a build for Linux, these come from the image too, so any name is right and `raw-dylib` isn't.
+#[link(name = "a")]
+unsafe extern "system" {}
+
+#[link(name = "a")]
+unsafe extern "win64" {}
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {}
+
+#[link(name = "a")]
+#[rust_path = "std"]
+unsafe extern "Rust" {}
+
+#[link(name = "a")]
+fn not_a_block() {}
+
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {}
+
+#[link(name = "a", wasm_import_module = "env")]
+unsafe extern "C" {}
+
+#[link(wasm_import_module)]
+unsafe extern "C" {}

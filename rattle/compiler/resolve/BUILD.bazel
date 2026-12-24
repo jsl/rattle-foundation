@@ -33,6 +33,17 @@ rattle_library(
     ],
 )
 
+# A copy of the closed list of Windows imports, and the error that names its DLLs, which the script of
+# `//compiler/backend/windows:windows_imports` checks.
+filegroup(
+    name = "known_imports",
+    srcs = [
+        "src/collect/known_imports.rt",
+        "src/error.rt",
+    ],
+    visibility = ["//compiler/backend/windows:__pkg__"],
+)
+
 theorem_test(
     name = "resolve_test",
     tags = ["manual"],

@@ -1,0 +1,111 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `#[link(..)]` on a block of C's or Windows' functions, which names the library that has them, as in Rust.
+//!
+//! Nothing after this reads the name. In a build for Windows, a block's convention says where its functions come from:
+//! those of `"win64"` (and so of `"system"`) from the closed list of Windows functions, and those of `"C"` from the DLL
+//! of `--image`. In one for Linux, all come from the image. So a name is accepted unless it promises something else:
+//!
+//! - A `"win64"` block names a library of the closed list. Otherwise `#[link(name = "mylib")]` over a function `send`
+//!   would silently get the `send` of `ws2_32`. As in Rust, the function itself may be in another library.
+//! - `kind = "raw-dylib"` binds a function to exactly this library, so there the list has to have it in this one.
+//! - Rust's other kinds (`static`, `framework`, ..) and arguments (`modifiers`, ..) are refused, since no step reads them.
+
+use crate::attributes::{
+    Attributes, check_marks_agree, check_on_item, is_word, refuse, string_in,
+};
+use crate::collect::Kind;
+use crate::collect::known_imports::KNOWN_IMPORTS;
+use crate::error::{Feature, Outcome};
+use crate::{Error, ForeignError};
+use syntax::{Attribute, ExprKind};
+
+/// Checks the attributes of a block of C's or Windows' functions, and gives the library of its `raw-dylib`.
+pub(super) fn check_block<'s>(
+    attributes: Attributes<'s>,
+    is_windows: bool,
+    is_win64: bool,
+) -> Outcome<Option<&'s str>> {
+    let is_listed = is_windows && is_win64;
+    let mut raw = None;
+    for index in 0..attributes.len() {
+        let attribute = attributes.element(index);
+        if attribute.is_inner() {
+            return refuse(attribute).map(|_| None);
+        } else if attribute.name().as_str() == "link" {
+            let (library, is_raw) = library(attribute)?;
+            let span = attribute.name().span();
+            if is_raw && (raw.is_some() || !is_listed) {
+                return Err((span, Error::Foreign(ForeignError::MisplacedRawLibrary)));
+            }
+            if is_listed && !KNOWN_IMPORTS.iter().any(|it| is_dll(it.0, library)) {
+                return Err((span, Error::Foreign(ForeignError::UnknownLibrary)));
+            }
+            if is_raw {
+                raw = Some(library);
+            }
+        } else if attribute.changes_contracts() {
+            check_on_item(attribute, Kind::Other, false)?;
+        } else {
+            return refuse(attribute).map(|_| None);
+        }
+    }
+    check_marks_agree(attributes)?;
+    Ok(raw)
+}
+
+/// Whether the closed list has the function in this library.
+pub(super) fn has(library: &str, function: &str) -> bool {
+    KNOWN_IMPORTS.iter().any(|it| it.1 == function && is_dll(it.0, library))
+}
+
+/// Windows finds a DLL by its name in any case.
+fn is_dll(dll: &str, library: &str) -> bool {
+    match dll.strip_suffix(".dll") {
+        Some(name) => name.eq_ignore_ascii_case(library),
+        None => false,
+    }
+}
+
+/// The name in `#[link(name = "..", kind = "..")]`, and whether the kind is `raw-dylib`. With no kind it is `dylib`.
+fn library<'s>(attribute: Attribute<'s>) -> Outcome<(&'s str, bool)> {
+    let malformed = Err((attribute.name().span(), Error::MalformedAttribute));
+    let unsupported = Err((attribute.name().span(), Error::Unsupported(Feature::LinkArgument)));
+    if attribute.value().is_some() {
+        return malformed;
+    }
+    let (mut name, mut kind, mut has_more) = (None, None, false);
+    for index in 0..attribute.arguments().len() {
+        let ExprKind::Assign {
+            op: None,
+            place,
+            value,
+        } = attribute.arguments().element(index).kind()
+        else {
+            return malformed;
+        };
+        let Some(text) = string_in(value) else {
+            return malformed;
+        };
+        if is_word(place, "name") && name.is_none() && !text.is_empty() {
+            name = Some(text);
+        } else if is_word(place, "kind") && kind.is_none() {
+            kind = Some(text);
+        } else if is_word(place, "modifiers") || is_word(place, "import_name_type") {
+            has_more = true;
+        } else if is_word(place, "wasm_import_module") && attribute.arguments().len() == 1 {
+            // (Rust takes no other argument beside it)
+            return unsupported;
+        } else {
+            return malformed;
+        }
+    }
+    match (name, kind) {
+        (Some(_), None | Some("dylib" | "raw-dylib")) if has_more => unsupported,
+        (Some(name), None | Some("dylib")) => Ok((name, false)),
+        (Some(name), Some("raw-dylib")) => Ok((name, true)),
+        (Some(_), Some("static" | "framework" | "link-arg")) => unsupported,
+        _ => malformed,
+    }
+}

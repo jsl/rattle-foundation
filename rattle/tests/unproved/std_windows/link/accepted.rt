@@ -1,0 +1,46 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What `#[link(..)]` accepts in a build for Windows. The program is compiled and not linked: `mine` has no DLL.
+
+#[link(name = "ws2_32")]
+#[link(name = "Kernel32", kind = "dylib")]
+unsafe extern "system" {
+    fn closesocket(socket: usize) -> i32;
+}
+
+// As in Rust, the name doesn't say which library has which function.
+#[link(name = "kernel32")]
+unsafe extern "win64" {
+    fn WSAGetLastError() -> i32;
+}
+
+#[link(name = "bcryptprimitives", kind = "raw-dylib")]
+unsafe extern "system" {
+    #[link_name = "ProcessPrng"]
+    fn random(data: *mut u8, count: usize) -> i32;
+}
+
+// The kind binds the functions, and the other name says nothing of them.
+#[link(name = "ws2_32")]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetCurrentProcessId() -> u32;
+}
+
+// This one comes from the DLL of `--image`, whatever its name is.
+#[link(name = "mylib")]
+unsafe extern "C" {
+    fn mine() -> i32;
+}
+
+fn main() {
+    let mut byte = 0;
+    unsafe {
+        closesocket(0);
+        WSAGetLastError();
+        random(&mut byte, 1);
+        GetCurrentProcessId();
+        mine();
+    }
+}

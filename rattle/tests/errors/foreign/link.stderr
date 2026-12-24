@@ -1,0 +1,109 @@
+error: this attribute has the wrong form
+  --> link.rt:10:3
+   |
+10 | #[link]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:13:3
+   |
+13 | #[link(kind = "dylib")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:16:3
+   |
+16 | #[link(name = "")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:19:3
+   |
+19 | #[link(name = "a", name = "b")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:22:3
+   |
+22 | #[link(name = "a", kind = "dylib", kind = "dylib")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:25:3
+   |
+25 | #[link = "a"]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:28:3
+   |
+28 | #[link("a")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:31:3
+   |
+31 | #[link(name = "a", kind = "unknown")]
+   |   ^^^^
+
+error: not supported yet: a `#[link(..)]` with `modifiers`, `wasm_import_module` or a kind other than `dylib` and `raw-dylib`
+  --> link.rt:34:3
+   |
+34 | #[link(name = "a", kind = "static")]
+   |   ^^^^
+
+error: not supported yet: a `#[link(..)]` with `modifiers`, `wasm_import_module` or a kind other than `dylib` and `raw-dylib`
+  --> link.rt:37:3
+   |
+37 | #[link(name = "a", modifiers = "+whole-archive")]
+   |   ^^^^
+
+error: not supported yet: a `#[link(..)]` with `modifiers`, `wasm_import_module` or a kind other than `dylib` and `raw-dylib`
+  --> link.rt:40:3
+   |
+40 | #[link(name = "a", kind = "raw-dylib", modifiers = "+verbatim")]
+   |   ^^^^
+
+error: only an `extern "system"` or `"win64"` block in a build for Windows can have the kind `raw-dylib`, and only once
+  --> link.rt:43:3
+   |
+43 | #[link(name = "a", kind = "raw-dylib")]
+   |   ^^^^
+
+error: only an `extern "system"` or `"win64"` block in a build for Windows can have the kind `raw-dylib`, and only once
+  --> link.rt:53:3
+   |
+53 | #[link(name = "kernel32", kind = "raw-dylib")]
+   |   ^^^^
+
+error: this attribute can't go here
+  --> link.rt:56:3
+   |
+56 | #[link(name = "a")]
+   |   ^^^^
+
+error: this attribute can't go here
+  --> link.rt:60:3
+   |
+60 | #[link(name = "a")]
+   |   ^^^^
+
+error: not supported yet: a `#[link(..)]` with `modifiers`, `wasm_import_module` or a kind other than `dylib` and `raw-dylib`
+  --> link.rt:63:3
+   |
+63 | #[link(wasm_import_module = "env")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:66:3
+   |
+66 | #[link(name = "a", wasm_import_module = "env")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:69:3
+   |
+69 | #[link(wasm_import_module)]
+   |   ^^^^
+
+found 18 errors

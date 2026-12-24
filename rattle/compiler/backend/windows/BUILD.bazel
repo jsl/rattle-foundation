@@ -33,6 +33,7 @@ filegroup(
     srcs = [
         "check/windows_imports.py",
         "src/known_imports.rt",
+        "//compiler/resolve:known_imports",
     ],
     visibility = ["//tests/unproved:__pkg__", "//tests/windows:__pkg__"],
 )

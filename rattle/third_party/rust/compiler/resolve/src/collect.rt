@@ -7,6 +7,8 @@ mod checks;
 mod crates;
 mod foreign;
 mod impl_name;
+mod known_imports;
+mod libraries;
 pub(crate) mod nested;
 pub(crate) mod options;
 mod source;
