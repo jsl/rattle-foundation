@@ -107,7 +107,10 @@ fn without_label(line: &str) -> String {
 pub fn same_text(here: &str, rt: &str, name: &str) {
     let begin = here.lines().position(|l| l.starts_with(&format!("// BEGIN {name}"))).expect("the mark BEGIN");
     let end = here.lines().position(|l| l == format!("// END {name}")).expect("the mark END");
-    let mut between: Vec<String> = here.lines().skip(begin + 1).take(end - begin - 1).map(String::from).collect();
+    // The Rust text may be narrower than the Rattle text: `pub(crate)` is read as `pub`, because another crate of the proofs
+    // has to see what the umbrella crate keeps to itself.
+    let mut between: Vec<String> =
+        here.lines().skip(begin + 1).take(end - begin - 1).map(|l| l.replace("pub(crate) ", "pub ")).collect();
     while between.last().is_some_and(|l| l.is_empty()) {
         between.pop();
     }

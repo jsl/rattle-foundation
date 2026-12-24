@@ -63,6 +63,18 @@ fn main() -> u8 {
     if error::errno_of(2) != error::ENOENT || error::errno_of(183) != error::EEXIST || error::errno_of(5) != error::EACCES {
         return 9;
     }
+    // What has a kind in Rust, and no row until it was missed: `ERROR_DISK_QUOTA_EXCEEDED`, `WSAEDQUOT`,
+    // `ERROR_TOO_MANY_LINKS`, `ERROR_POSSIBLE_DEADLOCK`, `WAIT_TIMEOUT`, `ERROR_DRIVER_CANCEL_TIMEOUT` and
+    // `ERROR_COUNTER_TIMEOUT`.
+    let missed = [
+        (1295, error::EDQUOT), (10069, error::EDQUOT), (1142, error::EMLINK), (1131, error::EDEADLK),
+        (258, error::ETIMEDOUT), (594, error::ETIMEDOUT), (1121, error::ETIMEDOUT),
+    ];
+    for (code, errno) in missed {
+        if error::errno_of(code) != errno {
+            return 9;
+        }
+    }
     if error::errno_of(123456) != error::EIO || error::errno_of(0) != error::EIO {
         return 10;
     }
@@ -284,6 +296,12 @@ fn files_checks() -> u8 {
     let c_path: [u16; 4] = [0x43, 0x3A, 0x5C, 0x78];
     let verbatim_c: [u16; 9] = [0x5C, 0x5C, 0x3F, 0x5C, 0x43, 0x3A, 0x5C, 0x78, 0];
     if paths::pure::verbatim_of(&c_path).as_slice() != verbatim_c.as_slice() {
+        return 50;
+    }
+    // A name that has a prefix already keeps it, and gets no second one.
+    if paths::pure::verbatim_of(&bare(b"\\\\?\\C:\\x")).as_slice() != verbatim_c.as_slice()
+        || paths::pure::verbatim_of(&bare(b"\\\\.\\COM1")) != units(b"\\\\.\\COM1")
+    {
         return 50;
     }
     let share: [u16; 5] = [0x5C, 0x5C, 0x73, 0x5C, 0x68];

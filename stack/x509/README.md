@@ -63,7 +63,7 @@ verified.leaf_spki();      // the key that signs the handshake
 
 **Decisions**, each tested: a certificate that says it is a CA is not a server's certificate (as in `webpki`), and one without that flag is, even if its key usage also has `keyCertSign`; a certificate without key usage and extended key usage is allowed; RSA under 2048 bits is refused with no way to turn that off; the common name is never read; the time is a number of seconds that the caller reads once for each handshake.
 
-**Not here:** the roots themselves (reading them is the job of a crate that reads files), the TLS handshake's own signature (`CertificateVerify`), and revocation. A key that is revoked is refused only if the caller puts its hash on the list.
+**Not here:** the roots themselves (reading them is the job of a crate that reads files) and revocation. `verify` does not check the TLS handshake's own signature (`CertificateVerify`); `RootVerifier` in `trust` does. A key that is revoked is refused only if the caller puts its hash on the list that `Verifier::new` takes. `RootVerifier` passes an empty list, so a caller who needs one uses `verify` directly.
 
 ## What is refused (the parser)
 

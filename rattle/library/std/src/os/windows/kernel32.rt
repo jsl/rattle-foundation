@@ -11,7 +11,8 @@
 //! `LPVOID` is `*mut u8`; an optional pointer is passed as null (`core::ptr::null_mut()`). A function that cannot
 //! fail and touches no memory is `safe`. A callback that may be null (a timer's or a copy's completion routine) is a
 //! `usize`: pass 0 (or the address of an `extern "win64"` function of the program, as `CreateThread` takes). `std` never
-//! starts a thread or maps pages itself: the runtime does; the thread functions at the end are for a program's own callbacks.
+//! starts a thread or maps pages itself: the runtime does; the thread functions at the end are for a program's own callbacks,
+//! and the view of a file for a program whose large tables stay mostly empty (the compiler's, in `optimizing/worker`).
 
 use crate::os::windows::types::{Bool, ByHandleFileInformation, FileTime, Handle, Overlapped, ProcessInformation};
 
@@ -433,4 +434,46 @@ unsafe extern "win64" {
 
     /// win32/api/sysinfoapi/nf-sysinfoapi-getwindowsdirectoryw. Like `GetSystemDirectoryW`.
     pub fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+// ---- A view of a file (`std` itself makes none)
+
+unsafe extern "win64" {
+    /// win32/api/fileapi/nf-fileapi-getdiskfreespaceexw. For the disk of `folder`: the bytes that the user may still
+    /// write (a quota counts), its size for the user, and all free bytes. Each may be null. 0 on failure.
+    pub fn GetDiskFreeSpaceExW(folder: *const u16, available: *mut u64, size: *mut u64, free: *mut u64) -> Bool;
+
+    /// win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew. About the volume that `file` is on: its flags
+    /// (`FILE_SUPPORTS_SPARSE_FILES`) and, in what may be null, its name, serial number, longest name and file system.
+    pub fn GetVolumeInformationByHandleW(
+        file: Handle,
+        volume_name: *mut u16,
+        volume_name_size: u32,
+        serial_number: *mut u32,
+        longest_component: *mut u32,
+        flags: *mut u32,
+        system_name: *mut u16,
+        system_name_size: u32,
+    ) -> Bool;
+
+    /// win32/api/memoryapi/nf-memoryapi-createfilemappingw. A section of `file`, which grows to the size if it is
+    /// shorter. A null `name` keeps it in this process. 0 (null) on failure, not `INVALID_HANDLE_VALUE`.
+    pub fn CreateFileMappingW(
+        file: Handle,
+        security: *mut u8,
+        protection: u32,
+        size_high: u32,
+        size_low: u32,
+        name: *const u16,
+    ) -> Handle;
+
+    /// win32/api/memoryapi/nf-memoryapi-mapviewoffile. A `size` of 0 maps all from the offset on. Null on failure. The
+    /// view keeps the section, so both handles may be closed. If the disk fails, touching a page raises an exception.
+    pub fn MapViewOfFile(
+        section: Handle,
+        desired_access: u32,
+        offset_high: u32,
+        offset_low: u32,
+        size: usize,
+    ) -> *mut u8;
 }

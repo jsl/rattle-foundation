@@ -58,6 +58,7 @@ pub mod notify;
 pub mod param;
 pub mod pool;
 pub mod reuse;
+pub mod roots;
 pub mod row;
 pub mod scram;
 pub mod upgrade;

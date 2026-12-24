@@ -316,6 +316,21 @@ class Ending(JsonBase):
                                "goals": 0, "errors": 0, "message": None})
         self.assertIn("Proved `mid`", err)  # the status lines stay where they were
 
+    def test_a_proof_of_a_program_with_foreign_functions_says_that_it_rests_on_them(self):
+        with mock.patch.object(cargo_rattle, "_foreign_assumed", lambda project, args: ["getpid", "write"]):
+            status, out, err = self.json()
+            self.assertEqual(status, 0, err)
+            (end,) = lines_of(out)
+            self.assertEqual(end["verdict"], "proved")
+            self.assertEqual(end["assumed"], ["getpid", "write"])
+            status, out, err = self.prove(self.pkg)
+        self.assertIn("proved up to assumptions: 2 foreign functions (getpid, write) are taken on trust", err)
+
+    def test_a_proof_with_no_foreign_function_says_nothing_of_assumptions(self):
+        status, out, err = self.json()
+        self.assertNotIn("assumed", lines_of(out)[-1])
+        self.assertNotIn("up to assumptions", err)
+
     def test_a_refusal_says_refused_and_the_status_of_the_command(self):
         self.says(OPEN)
         status, out, err = self.json()

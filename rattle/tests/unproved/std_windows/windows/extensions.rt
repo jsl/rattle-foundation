@@ -62,7 +62,10 @@ fn offsets() {
     check(25, file.seek_write(b"end", 12).unwrap() == 3 && file.stream_position().unwrap() == 15);
     check(26, std::fs::read("digits").unwrap() == b"0xy3456789\0\0end");
     check(27, std::fs::File::open("digits").unwrap().seek_write(b"x", 0).is_err());
-    drop(file);
+    // What is appended goes to the end, and so does the position.
+    let mut appending = std::fs::OpenOptions::new().append(true).open("digits").unwrap();
+    check(28, appending.seek_write(b"+", 0).unwrap() == 1 && appending.stream_position().unwrap() == 16);
+    drop((file, appending));
     std::fs::remove_file("digits").unwrap();
 }
 
@@ -77,15 +80,17 @@ fn links() {
         return;
     }
     check(32, std::fs::read("to-folder/file").unwrap() == b"abc");
-    symlink_file("folder/file", "to-file").unwrap();
+    symlink_file("folder\\file", "to-file").unwrap();
     check(33, std::fs::read("to-file").unwrap() == b"abc");
-    check(34, symlink_file("folder/file", "to-file").map_err(|error| error.kind()) == Err(ErrorKind::AlreadyExists));
+    check(34, symlink_file("folder\\file", "to-file").map_err(|error| error.kind()) == Err(ErrorKind::AlreadyExists));
     // The kind is the caller's, also when nothing is there yet.
     symlink_dir("later", "to-later").unwrap();
     std::fs::create_dir("later").unwrap();
     check(35, std::fs::read_dir("to-later").unwrap().count() == 0);
-    check(36, std::fs::remove_dir("to-later").is_ok());
-    check(37, std::fs::remove_file("to-file").is_ok() && std::fs::remove_dir("to-folder").is_ok());
+    // Rust takes such a link away with `remove_dir` only, and Rattle, as on Linux, with `remove_file` only.
+    let remove = |link: &str| std::fs::remove_dir(link).or_else(|_| std::fs::remove_file(link));
+    check(36, remove("to-later").is_ok() && std::fs::read_dir("later").is_ok());
+    check(37, std::fs::remove_file("to-file").is_ok() && remove("to-folder").is_ok());
     std::fs::remove_dir("later").unwrap();
     std::fs::remove_dir_all("folder").unwrap();
 }

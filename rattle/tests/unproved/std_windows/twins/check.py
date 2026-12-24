@@ -59,7 +59,8 @@ INTERFACE_DIFFERENCES = {
         ("fn after_name(mut name: &[u8], mut entry: &'static [u8]) -> Option<&'static [u8]>", "fn after_name(name: &[u8], entry: &'static [u8]) -> Option<&'static [u8]>", "private; the twin does not walk `name` and `entry` away"),
     ],
     "lookup": [
-        ("", "use crate::os::windows::net::{names, resolve};", "the hosts file's place, and which names are `localhost`"),
+        ("", "use crate::os::windows::net::{names, resolve};", "the hosts file's place, which names are `localhost`, and the lookup"),
+        ("use crate::net::dns::Resolver;", "", "Windows looks up a name, and not the resolver"),
     ],
     "settings": [
         ("use crate::fs;", "", "of_system no longer reads /etc/resolv.conf, and an interface is not named by a file"),

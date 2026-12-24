@@ -4,6 +4,7 @@ Every fake key here is glued together at run time, so this file itself holds no
 key shape for GitHub's push protection or for the gate to find.
 """
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,7 +87,7 @@ class History(unittest.TestCase):
         git(self.dir, "commit", "-qm", path)
 
     def run_gate(self, *args):
-        return subprocess.run(["python3", "-B", str(Path(N.__file__)), *args], cwd=self.dir,
+        return subprocess.run([sys.executable, "-B", str(Path(N.__file__)), *args], cwd=self.dir,
                               capture_output=True, text=True)
 
     def test_a_key_added_then_deleted_is_still_refused(self):

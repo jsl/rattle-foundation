@@ -65,6 +65,7 @@ class NetworkPaths(unittest.TestCase):
     NOT_A_MANIFEST = {"identity", "submit", "read_saved_samples", "read_listing", "read_install_record",
                       "_named_functions", "_load_record", "read_recipe", "load",
                       "read_releases",  # the list of releases, as it came over https
+                      "_contract_lines",  # the contracts that the compiler lists; none of their paths is opened
                       "_prove_done",  # the JSON lines that `cargo rattle prove` printed, read by `watch --prove`
                       "restore"}  # the seal of a kept proof cache: written by `prove` itself, in the user's own folder
 

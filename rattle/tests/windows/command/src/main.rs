@@ -32,6 +32,28 @@ fn child() -> Command {
     Command::new(std::env::current_exe().unwrap())
 }
 
+/// A program that shows the units of `RATTLE_TEST_LONE` as numbers. It is not this one, so what the child got does not
+/// depend on how our own `std::env` reads it.
+fn units() -> Command {
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", "[int[]][char[]]$env:RATTLE_TEST_LONE -join ' '"]);
+    command
+}
+
+/// Runs with `RATTLE_TEST_LONE` set to `x`, a lone surrogate (55296) and `y`, and with a folder in `PATH` that has a lone
+/// surrogate in its name and holds `lonetool.exe`.
+fn lone() {
+    let shown = |command: &mut Command| match command.output() {
+        Ok(o) => text(&o.stdout),
+        Err(e) => format!("{:?}", e.kind()),
+    };
+    println!("lone surrogate, nothing changed: {}", shown(&mut units()));
+    println!("lone surrogate, another set: {}", shown(units().env("RATTLE_TEST_A", "x")));
+    println!("lone surrogate, another removed: {}", shown(units().env_remove("RATTLE_TEST_A")));
+    println!("lone surrogate, itself set: {}", shown(units().env("RATTLE_TEST_LONE", "ab")));
+    println!("lone surrogate in PATH: {}", shown(Command::new("lonetool").args(["--echo", "found"])));
+}
+
 fn child_mode() -> bool {
     let words: Vec<String> = std::env::args().collect();
     match words.get(1).map(String::as_str) {
@@ -42,6 +64,7 @@ fn child_mode() -> bool {
             println!();
         }
         Some("--exit") => std::process::exit(words[2].parse::<i32>().unwrap()),
+        Some("--lone") => lone(),
         Some("--env") => println!("{:?}", std::env::var(&words[2]).ok()),
         Some("--prefix") => println!("{}", std::env::current_exe().unwrap().to_string_lossy().starts_with("\\\\?\\")),
         Some("--cwd") => println!("{}", std::env::current_dir().unwrap().file_name().unwrap().to_string_lossy()),
@@ -144,8 +167,39 @@ fn main() {
     println!("env_clear: {} {:?}", text(&output.stdout), output.status.code());
     let output = child().args(["--env", "RATTLE_TEST_C"]).env("RATTLE_TEST_C", "\u{e4}\u{65e5}").output().unwrap();
     println!("env unicode: {}", text(&output.stdout));
+    // A variable that is not valid UTF-16 reaches the child as it is, whatever else the command changes. PowerShell makes
+    // it, since a `&str` can't hold one, and starts this program again.
+    let script = "$lone = 'x' + [char]0xD800 + 'y'; $folder = $env:RATTLE_TEST_WORK + '\\' + $lone; \
+        $null = [IO.Directory]::CreateDirectory($folder); [IO.File]::Copy($env:RATTLE_TEST_EXE, $folder + '\\lonetool.exe'); \
+        [Environment]::SetEnvironmentVariable('RATTLE_TEST_LONE', $lone); \
+        [Environment]::SetEnvironmentVariable('PATH', $env:PATH + ';' + $folder); \
+        & $env:RATTLE_TEST_EXE --lone; [IO.Directory]::Delete($folder, $true)";
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("RATTLE_TEST_WORK", &work)
+        .env("RATTLE_TEST_EXE", std::env::current_exe().unwrap())
+        .output()
+        .unwrap();
+    print!("{}", String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"));
     let output = child().arg("--cwd").current_dir(&work).output().unwrap();
     println!("current_dir: {}", text(&output.stdout).replace(&work.file_name().unwrap().to_string_lossy().to_string(), "WORK"));
+
+    // A folder, or a program, whose name is no name for Windows, and one that begins with a drive: `C:tool` is `tool` in
+    // the current folder of that drive, also if the child starts elsewhere.
+    for folder in ["", " ", "a<b"] {
+        println!("current_dir {folder:?}: {}", kind(&child().args(["--exit", "0"]).current_dir(folder).output()));
+    }
+    for name in [".\\a<b", ".\\a\"b", "a<b"] {
+        println!("program {name:?}: {}", kind(&Command::new(name).output()));
+    }
+    let drive = work.to_str().unwrap()[..2].to_string();
+    std::fs::create_dir_all(work.join("elsewhere")).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), work.join("ondrive.exe")).unwrap();
+    std::env::set_current_dir(&work).unwrap();
+    for (shown, name) in [("C:ondrive", "ondrive"), ("C:ondrive.exe", "ondrive.exe"), ("C:missing", "missing"), ("C:", "")] {
+        let found = Command::new(format!("{drive}{name}")).args(["--echo", "drive"]).current_dir(work.join("elsewhere")).output();
+        println!("{shown}: {}", match &found { Ok(o) => text(&o.stdout), Err(e) => format!("{:?}", e.kind()) });
+    }
 
     // The three streams.
     let output = child().args(["--echo", "to-out"]).stdout(Stdio::null()).output();

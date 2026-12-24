@@ -7,18 +7,21 @@
 use super::Finding;
 use super::crate_items::{CrateItems, result_name};
 use super::levels::Lint;
-use super::page::Entry;
+use super::page::{Entry, Page};
 use super::span_of;
-use super::tokens::{Tokens, is_name};
+use super::tokens::{Tokens, bare, is_name};
+use std::collections::HashMap;
 use syntax::{Item, ItemKind};
 
 #[never_panics]
 pub fn add_unused_results<'a>(
+    page: &Page<'a>,
     entry: Entry<'a>,
     tokens: &Tokens<'a>,
     items: &CrateItems<'a>,
     findings: &mut Vec<Finding>,
 ) {
+    let mut hidden = HashMap::<&str, bool>::new();
     for index in 0..tokens.len() {
         if !matches!(tokens.before(index, 1), ";" | "{" | "}") || tokens.is_in_macro(index) {
             continue;
@@ -42,12 +45,12 @@ pub fn add_unused_results<'a>(
         let called = match (path.as_slice(), entry.owner) {
             (&[first @ ("self" | "Self"), name], Some(owner)) if is_method || first == "Self" => {
                 // An inner impl has another `Self`.
-                if (0..tokens.len()).any(|at| tokens.text(at) == "impl") {
+                if !tokens.named(page, "impl").is_empty() {
                     continue;
                 }
                 items.methods_of(owner, bare(name))
             }
-            (&[name], _) if is_hidden(tokens, name) => continue,
+            (&[name], _) if *hidden.entry(name).or_insert_with(|| is_hidden(page, tokens, name)) => continue,
             (path, _) => items.functions_at(entry.module, path),
         };
         if let Some(why) = why_used(called, items)
@@ -98,8 +101,7 @@ fn why_one(item: Item<'_>, items: &CrateItems<'_>) -> Option<Why> {
         return None;
     };
     // The crate may have a `Result` of its own.
-    let is_own = items.named("Result").iter().any(|it| !matches!(it.kind(), ItemKind::TypeAlias { .. }));
-    if result_name(function) == Some("Result") && !is_own && !item.is_async() {
+    if result_name(function) == Some("Result") && !items.has_own_result && !item.is_async() {
         Some(Why::Result)
     } else {
         None
@@ -108,19 +110,14 @@ fn why_one(item: Item<'_>, items: &CrateItems<'_>) -> Option<Why> {
 
 /// Whether the body may have something else with that name, such as a variable or an inner function.
 #[never_panics]
-fn is_hidden(tokens: &Tokens<'_>, name: &str) -> bool {
+fn is_hidden(page: &Page<'_>, tokens: &Tokens<'_>, name: &str) -> bool {
     // The function's own name comes first.
     let own = (0..tokens.len()).find(|&at| tokens.before(at, 1) == "fn");
-    (0..tokens.len()).any(
-        |at| {
+    tokens.named(page, bare(name)).iter().any(
+        |&at| {
             tokens.text(at) == name
                 && tokens.before(at, 1) != "."
                 && (tokens.text(at.saturating_add(1)) != "(" || (tokens.before(at, 1) == "fn" && Some(at) != own))
         },
     )
-}
-
-#[never_panics]
-fn bare(text: &str) -> &str {
-    text.strip_prefix("r#").unwrap_or(text)
 }

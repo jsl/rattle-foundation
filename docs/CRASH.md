@@ -27,6 +27,8 @@ The model doesn't cover:
 - ext4 with `data=writeback`, where old blocks may show up in a file;
 - file systems other than ext4 and xfs on a local disk;
 - a disk that says that a flush is done when it isn't;
+- a disk that harms the bytes beside those it is writing. An `append` writes the sector again that holds the last synced bytes, and by A2 they stay as they are. SQLite calls this [powersafe overwrite][psow];
+- the name of the folder itself. A folder that was just made can be lost, with all that is in it, until the folder above it is flushed. Neither `stack/db` nor `stack/jobs` does that, so make the folder, and flush the one above, before the first `Ok` has to count;
 - a `write` or an `fsync` that fails (the model has no answer then, so nothing is claimed);
 - a rename from one folder to another, a file with two names, a file written by two programs;
 - bytes that go bad later.
@@ -51,11 +53,13 @@ Each row names its theorem, below `rattle/logic/linux/disk`.
 
 P5 and P6 are about one call of `save`. That a `Database` calls it again after an error that came after the rename, even when its tables are unchanged, is not proved: it is T8.
 
-P5 has premises beyond the rules. `decode` undoes `encode`, which the crate tests. The folder that `save` opens is the one that holds the file: the path's own folder part, or `.` if it has none. And the partial file isn't the database's own file under another name. In P6, for an `fsync` of the folder that fails, the disk is taken as it was when that call came.
+The theorems look at the disk before and after each call, and not during one. A crash during a call is covered all the same: for an `fsync` by the point before it (P3), and for any other call by the point after it, since each byte is then the old one or the new one, the size lies between the two, and a change of names is whole (A3). That last part is read off the model, and no lemma says it.
+
+P5 has premises beyond the rules. The old file and its name are on the disk already (`Keeps old`). That is so after a `save` that returned `Ok`, and when there never was a file. It isn't so for a file that was just copied there, or when a process was killed between the rename and the flush of the folder: `Database::open` flushes nothing, where `Durable::open` flushes the file and the folder. A power cut during the next `save` may then leave something older than what `open` read, or a copy that isn't whole and is refused. `decode` undoes `encode`, which the crate tests. The folder that `save` opens is the one that holds the file: the path's own folder part, or `.` if it has none. And the partial file isn't the database's own file under another name. In P6, for an `fsync` of the folder that fails, the disk is taken as it was when that call came.
 
 P10 has two premises about the record that was on its way:
 
-- The checksum catches a torn body: no part of the record with the full length has the checksum that stands before it, unless it is the whole record (`Detects`). The checksum is FNV-1a with 32 bits. For a record of more than a few dozen bytes some torn body has the checksum that stands before it: a record of 82 bytes, with a 60-byte payload, has 245 such tears among the 2^40 that were tried. `Detects` is then false for that record, and P10 says nothing about it. What holds for a real record is a chance, about 2^-32 for each way that a crash can tear it, and no proof here covers that.
+- The checksum catches a torn body: no part of the record with the full length has the checksum that stands before it, unless it is the whole record (`Detects`). The checksum is FNV-1a with 32 bits. For a record of more than a few dozen bytes some torn body has the checksum that stands before it: a record of 82 bytes, with a 60-byte payload, has 245 such tears among the 2^40 that were tried. `Detects` is then false for that record, and P10 says nothing about it. For the short ones it can be tried out: of the records with the tags 2 to 5 (`done`, `failed`, the next id, `forget`) and an id up to 2,000,000, it is true for each. What holds for a real record is a chance, about 2^-32 for each way that a crash can tear it, and no proof here covers that.
 - The payload holds no bytes that are a whole record by themselves (`HoldsNone`). If it does, and the crash also tore the record's length, `open` refuses the file. It can't tell such a payload from a record that was synced.
 
 ## What `open` gives up
@@ -101,3 +105,4 @@ Bazel checks the libraries too: `bazel test //logic/linux/disk/...` in `rattle/`
 [Bornholt]: https://doi.org/10.1145/2954680.2872406
 [Ts'o]: https://lists.openwall.net/linux-kernel/2022/09/01/1102
 [PgFsync]: https://wiki.postgresql.org/wiki/Fsync_Errors
+[psow]: https://www.sqlite.org/psow.html

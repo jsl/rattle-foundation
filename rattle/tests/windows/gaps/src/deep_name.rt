@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A long relative name in a working directory that was set with the `\\?\` prefix: the absolute name has the prefix
+// already.
+#![dialect(Rust)]
+
+use std::{env, fs, io};
+
+fn main() -> io::Result<()> {
+    let folder = format!("\\\\?\\{}\\{}", env::args().nth(1).unwrap(), "d".repeat(100));
+    fs::create_dir(&folder)?;
+    env::set_current_dir(&folder)?;
+    let name = "e".repeat(200);
+    fs::write(&name, "deep")?;
+    println!("{} {}", fs::read_to_string(&name)?, fs::metadata(format!("{folder}\\{name}"))?.len());
+    fs::remove_file(&name)?;
+    println!("{}", fs::read_dir(".")?.count());
+    env::set_current_dir("..")
+}

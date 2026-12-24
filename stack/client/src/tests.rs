@@ -503,6 +503,14 @@ fn bind() -> (TcpListener, SocketAddr) {
     (listener, address)
 }
 
+/// An address where nobody listens and that nobody else is given while the second part lives: it is the local port of
+/// an open connection. A port read from a listener that was then dropped is free for the next test that binds port 0.
+fn closed_address() -> (SocketAddr, (TcpListener, std::net::TcpStream)) {
+    let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = std::net::TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+    (held.local_addr().unwrap(), (quiet, held))
+}
+
 #[test]
 fn the_client_talks_to_the_stack_server() {
     let (listener, address) = bind();
@@ -655,9 +663,8 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 
 #[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
-    // Nothing listens: bind, note the port, close.
-    let (listener, address) = bind();
-    drop(listener);
+    // Nothing listens, and nobody else is given the port while this test runs.
+    let (address, _closed) = closed_address();
     assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
     // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
     assert!(Request::new("GET", "https://h/").is_ok());

@@ -527,6 +527,45 @@ class ForeignTextTests(Case):
                 self.assertLessEqual(opens, 0, line)  # every color that was opened is closed
 
 
+class ProofWordsTests(Case):
+    """`watch` says what `status` says: a function that is proved up to assumptions is not called proved."""
+
+    SUMMARY = {"proved": 3, "proved-up-to": 2, "unproved": 0, "no-contract": 1, "foreign": 2, "not-compiled": 0,
+               "tests": 0}
+
+    def scanned(self, summary):
+        w = cargo_rattle.Watch(self.ns(color="never"), io.StringIO())
+        w.result = cargo_rattle.CheckResult()
+        w.result.ok, w.title = True, "hello v0.1.0"
+        report = {"summary": summary, "crates": [], "assumptions": []}
+        with mock.patch.object(cargo_rattle, "status_report", lambda *a, **k: report), \
+                mock.patch.object(cargo_rattle, "target_dir", lambda *a: self.folder / "target"), \
+                mock.patch.object(cargo_rattle, "_function_hashes", lambda *a: {}):
+            w._scan(w.scan_id, None)
+        return w
+
+    def test_a_count_that_has_functions_up_to_assumptions_says_so(self):
+        w = self.scanned(self.SUMMARY)
+        self.assertEqual((w.proof["functions"], w.proof["up_to"]), (5, 2))
+        line = [l for l in w.screen() if l.startswith("proof")][0]
+        self.assertIn("5 functions, 2 of them proved up to assumptions", line)
+
+    def test_a_count_with_none_up_to_assumptions_says_nothing_of_them(self):
+        w = self.scanned(dict(self.SUMMARY, **{"proved-up-to": 0}))
+        line = [l for l in w.screen() if l.startswith("proof")][0]
+        self.assertIn("3 functions", line)
+        self.assertNotIn("assumptions", line)
+
+    def test_after_the_proof_of_the_watch_itself_the_counts_come_from_the_files(self):
+        w = self.scanned(self.SUMMARY)
+        w.proof = {"state": "proved", "functions": None, "up_to": 0, "seconds": 1.0}
+        report = {"summary": self.SUMMARY, "crates": [], "assumptions": []}
+        with mock.patch.object(cargo_rattle, "status_report", lambda *a, **k: report), \
+                mock.patch.object(cargo_rattle, "target_dir", lambda *a: self.folder / "target"):
+            w._count_proved(w.scan_id, None)
+        self.assertEqual((w.proof["functions"], w.proof["up_to"]), (5, 2))
+
+
 class ClockTests(Case):
     def test_files_with_a_time_ahead_of_our_clock_do_not_make_twenty_checks(self):
         future = time.time() + 86400

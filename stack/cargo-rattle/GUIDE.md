@@ -126,6 +126,22 @@ apart: `check` (the code reads), `run` and `test` (with `--run`, `--test`) and `
 `--prove` the proof runs by itself when you stop typing (Linux). Editors use
 `--message-format json`. The README has the details.
 
+## Try your own Rust project
+
+Before you port anything by hand, ask how much of a Rust project builds with Rattle. In the folder with its
+`Cargo.toml`:
+
+```
+cargo rattle try
+```
+
+It works on a copy in `target/rattle-try` and leaves your project alone. The report says how many functions the
+compiler made code for, what stops the others (counted by cause, with one place of each and what you can do), and
+the smallest next step: the file that is nearest to building, and a function of numbers and slices that is worth
+proving first. `cargo rattle try --json` gives the same for a tool. "Builds" means that the compiler made code for
+it, not that it behaves as it does in rustc, and nothing is proved. A program that you then build with no proof checks each index, sum, division and shift as it runs, as Rust's debug build does; only `cargo rattle prove` shows that none of them can fail. Macros of other crates, proc macros and
+`build.rs` are a wall: they are named, and not run. See the README for what the numbers mean.
+
 ## Test and time it
 
 `test` and `bench` need a toolchain that this guide cannot give you in one line. Build the compiler first ([Rattle's README](../../rattle/README.md#building-from-source)).

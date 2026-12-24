@@ -23,10 +23,10 @@ pub mod environment;
 pub mod search;
 
 use crate::os::windows::consts::{
-    CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, EXTENDED_STARTUPINFO_PRESENT,
-    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GENERIC_READ, GENERIC_WRITE,
-    INFINITE, INVALID_HANDLE_VALUE, OPEN_EXISTING, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, ERROR_INVALID_NAME,
+    EXTENDED_STARTUPINFO_PRESENT, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GENERIC_READ, GENERIC_WRITE, INFINITE, INVALID_HANDLE_VALUE, OPEN_EXISTING, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTF_USESTDHANDLES, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use crate::os::windows::error::errno_of;
 use crate::os::windows::handle::{descriptor_of, handle_of};
@@ -41,6 +41,10 @@ use crate::vec::Vec;
 
 /// The pipe's buffer, as Linux's.
 const PIPE_SIZE: u32 = 65536;
+
+/// What `create` gives in place of an errno if Windows says that the program's or the directory's name is no name
+/// (`ERROR_INVALID_NAME`). `errno_of` makes `EINVAL` of it, as it does of a wrong parameter, and Rust tells the two apart.
+pub const BAD_NAME: u16 = 0xFFFF;
 
 /// The errno for the last error of Windows.
 #[partial]
@@ -152,7 +156,8 @@ pub fn available(descriptor: u32) -> Result<u32, u16> {
 
 /// Starts the program `application` (a path, with a zero) with `command_line` (with a zero). `environment` is the
 /// block of `environment::block_of`, or none for a copy of this program's. The streams are descriptors of handles
-/// that can be inherited, or none. Gives the descriptor of the process handle and the process number.
+/// that can be inherited, or none. Gives the descriptor of the process handle and the process number, or an errno or
+/// `BAD_NAME`.
 #[partial]
 #[unconfined]
 pub fn create(
@@ -273,12 +278,12 @@ pub fn create(
             &mut process as *mut ProcessInformation,
         )
     };
-    let errno = if created == 0 { last_errno() } else { 0 };
+    let code = if created == 0 { unsafe { GetLastError() } } else { 0 };
     if listed.len() > 0 {
         unsafe { DeleteProcThreadAttributeList(list) };
     }
     if created == 0 {
-        return Err(errno);
+        return Err(if code == ERROR_INVALID_NAME { BAD_NAME } else { errno_of(code) });
     }
     // The first thread is not wanted.
     unsafe { CloseHandle(process.thread) };

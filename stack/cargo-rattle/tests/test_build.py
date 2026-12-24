@@ -146,8 +146,8 @@ class Base(unittest.TestCase):
 
 
 class New(Base):
-    def test_a_new_program_is_four_files_and_nothing_else(self):
-        code, out, err = self.run_in(self.work, "new", "hello")
+    def test_a_new_program_is_four_files_and_the_notes_for_agents(self):
+        code, out, err = self.run_in(self.work, "new", "hello", "--no-agents")
         self.assertEqual(code, 0, err)
         found = sorted(p.relative_to(self.work / "hello").as_posix()
                        for p in (self.work / "hello").rglob("*") if p.is_file())

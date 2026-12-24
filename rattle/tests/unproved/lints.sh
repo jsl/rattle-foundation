@@ -389,6 +389,22 @@ finds files.rs \
 printf '#[cfg(any())]\nfn gone(a: u32) { kept() }\nfn kept() {}\n' > conditions.rs
 finds conditions.rs
 
+# Each place is right in a long file, with lines that end in `\r\n` and two warnings on one line.
+{
+    printf 'fn main() {}\r\n\r\n'
+    for index in {1..300}; do printf '// é\r\nfn f%s(a: u32, b: u32) {}\r\n' "$index"; done
+} > long.rs
+lint long.rs
+shorten printed > found
+for index in {1..300}; do
+    line=$((2 * index + 2))
+    printf 'long.rs:%s:%s warning: %s\n' \
+        "$line" 4 "function \`f$index\` is never used [dead_code]" \
+        "$line" $((5 + ${#index} + 1)) 'unused variable: `a` [unused_variables]' \
+        "$line" $((5 + ${#index} + 9)) 'unused variable: `b` [unused_variables]'
+done > wanted
+diff wanted found
+
 for text in 'fn main( {}' 'fn main() { let = 1; }'; do
     echo "$text" > broken.rs
     ! lint broken.rs

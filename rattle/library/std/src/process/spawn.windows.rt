@@ -9,7 +9,8 @@
 //!    looks in, and the current directory is not one of them. A `.bat` or `.cmd` file is run through `cmd.exe`, with
 //!    the arguments quoted for it, or refused if they can't be quoted safely (CVE-2024-24576).
 //! 2. The command line is made from the name as it was given and the arguments (`commandline`), and the environment
-//!    is made if the command changed it. Both are UTF-16, and a text that is not UTF-8 is refused.
+//!    is made if the command changed it. Both are UTF-16. A text that is neither UTF-8 nor the three bytes of a
+//!    lone surrogate (see `os/windows/wide.rt`), or that holds a zero, is refused.
 //! 3. The three streams are made: a copy of this program's own stream, the null device, or a pipe of which the child
 //!    gets one end. Only the child's ends can be inherited, and only they go into the child, whatever else
 //!    this program has open (see `os/windows/process.rt`).
@@ -32,7 +33,7 @@ use crate::os::windows::process::commandline::{
 use crate::os::windows::process::environment::{self, Variable};
 use crate::os::windows::process::search::{self, NO_FILE_NAME};
 use crate::os::windows::process::{
-    create, inheritable_copy, inheritable_standard, open_null, pipe,
+    BAD_NAME, create, inheritable_copy, inheritable_standard, open_null, pipe,
 };
 use crate::os::windows::wide::to_wide;
 use crate::process::child::{Child, ChildStderr, ChildStdin, ChildStdout};
@@ -53,7 +54,8 @@ fn error_of(errno: u16) -> Error {
     Error::from_raw_os_error(errno as i32)
 }
 
-/// UTF-16 for `bytes`, with no zero. A text that is not UTF-8 is `InvalidInput`.
+/// UTF-16 for `bytes`, with no zero. A text that is neither UTF-8 nor the three bytes of a lone surrogate, or
+/// that holds a zero, is `InvalidInput`.
 #[partial]
 #[unconfined]
 fn wide(bytes: &[u8]) -> io::Result<Vec<u16>> {
@@ -350,7 +352,11 @@ pub(crate) fn start(command: &Command, capture: bool) -> io::Result<Child> {
             take_output(parent_out),
             take_errors(parent_err),
         )),
-        Err(errno) => Err(error_of(errno)),
+        Err(errno) => if errno == BAD_NAME {
+            Err(Error::with_message(message!(InvalidFilename, "program path or current directory is not a valid name")))
+        } else {
+            Err(error_of(errno))
+        },
     }
 }
 

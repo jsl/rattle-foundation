@@ -581,6 +581,10 @@ Code that is generic in the count needs `LaneCount<N>: SupportedLaneCount`. Code
 
 The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/README.md) describe the libraries.
 
+### Contracts for a tool
+
+`cargo rattle contracts` prints each function with its signature and its contract, and with `--message-format json` as data. [The page of the format](CONTRACTS-JSON.md) says what each line holds.
+
 ### Warnings
 
 `rattle lint ROOT --crate-name NAME --output FILE` warns about:

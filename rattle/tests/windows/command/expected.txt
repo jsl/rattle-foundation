@@ -27,7 +27,22 @@ env set: Some("one two")<lf>
 env removed: None<lf>
 env_clear: Some("kept")<lf> Some(0)
 env unicode: Some("ä日")<lf>
+lone surrogate, nothing changed: 120 55296 121<crlf>
+lone surrogate, another set: 120 55296 121<crlf>
+lone surrogate, another removed: 120 55296 121<crlf>
+lone surrogate, itself set: 97 98<crlf>
+lone surrogate in PATH: [found]<lf>
 current_dir: WORK<lf>
+current_dir "": InvalidFilename
+current_dir " ": InvalidFilename
+current_dir "a<b": NotADirectory
+program ".\\a<b": InvalidFilename
+program ".\\a\"b": InvalidFilename
+program "a<b": NotFound
+C:ondrive: [drive]<lf>
+C:ondrive.exe: [drive]<lf>
+C:missing: NotFound
+C:: PermissionDenied
 null stdout: Some(0)
 stdin to stdout: through the pipe<crlf>second Some(0)
 [inherited]

@@ -11,6 +11,8 @@
 //!   changed it, in the folder of the running program, in the system folder (`System32`), in the Windows folder,
 //!   and in the directories of this program's `PATH`. The current directory is not one of them. A name with no `.`
 //!   gets `.exe`.
+//! * Such a name that begins with a drive (`C:tool`) replaces the directory that it is put to, as in Rust's `Path::join`.
+//!   So it is the file of that name in the current folder of the drive, which the caller asked for by naming the drive.
 //! * A name with a separator is used as given, and gets `.exe` if a file by that name with it exists (Rust prefers
 //!   the program to a file that has no ending).
 //! * An empty name, or one that ends in a separator, has no file name.
@@ -32,6 +34,7 @@ pub const NOT_FOUND: u8 = 2;
 const BACKSLASH: u16 = 0x5C;
 const SLASH: u16 = 0x2F;
 const DOT: u16 = 0x2E;
+const COLON: u16 = 0x3A;
 const SEMICOLON: u16 = 0x3B;
 const QUOTE: u16 = 0x22;
 
@@ -105,9 +108,19 @@ fn has_dot(name: &[u16]) -> bool {
     false
 }
 
-/// `directory`, a separator unless it ends in one, and `name`.
+/// Whether `name` begins with a drive: a letter and a `:`.
+fn has_drive(name: &[u16]) -> bool {
+    name.len() >= 2
+        && ((name[0] >= 0x41 && name[0] <= 0x5A) || (name[0] >= 0x61 && name[0] <= 0x7A))
+        && name[1] == COLON
+}
+
+/// `directory`, a separator unless it ends in one, and `name`. A `name` with a drive stands alone.
 #[partial]
 fn joined(directory: &[u16], name: &[u16]) -> Vec<u16> {
+    if has_drive(name) {
+        return copy_of(name);
+    }
     let mut path = copy_of(directory);
     if path.len() > 0 && !is_separator(path[path.len() - 1]) {
         path.push(BACKSLASH);
@@ -210,7 +223,8 @@ fn system_folder(which: u32) -> Option<Vec<u16>> {
 #[unconfined]
 fn try_directory(directory: &[u16], name: &[u16], has_extension: bool) -> Option<Vec<u16>> {
     let mut path = joined(directory, name);
-    if !has_extension {
+    // (a drive alone has no file name that could get an ending)
+    if !has_extension && !(has_drive(name) && name.len() == 2) {
         path = with_exe(path.as_slice());
     }
     if exists(path.as_slice()) { Some(terminated(path)) } else { None }
