@@ -23,7 +23,7 @@ pub mod environment;
 pub mod search;
 
 use crate::os::windows::consts::{
-    CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, ERROR_INVALID_NAME,
+    CREATE_UNICODE_ENVIRONMENT, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, ERROR_BAD_PATHNAME, ERROR_INVALID_NAME,
     EXTENDED_STARTUPINFO_PRESENT, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     GENERIC_READ, GENERIC_WRITE, INFINITE, INVALID_HANDLE_VALUE, OPEN_EXISTING, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     STARTF_USESTDHANDLES, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -43,7 +43,8 @@ use crate::vec::Vec;
 const PIPE_SIZE: u32 = 65536;
 
 /// What `create` gives in place of an errno if Windows says that the program's or the directory's name is no name
-/// (`ERROR_INVALID_NAME`). `errno_of` makes `EINVAL` of it, as it does of a wrong parameter, and Rust tells the two apart.
+/// (`ERROR_INVALID_NAME`, or `ERROR_BAD_PATHNAME` for one like `\\server`). `errno_of` makes `EINVAL` of both, as it does of
+/// a wrong parameter, and Rust tells them apart from that.
 pub const BAD_NAME: u16 = 0xFFFF;
 
 /// The errno for the last error of Windows.
@@ -283,7 +284,7 @@ pub fn create(
         unsafe { DeleteProcThreadAttributeList(list) };
     }
     if created == 0 {
-        return Err(if code == ERROR_INVALID_NAME { BAD_NAME } else { errno_of(code) });
+        return Err(if code == ERROR_INVALID_NAME || code == ERROR_BAD_PATHNAME { BAD_NAME } else { errno_of(code) });
     }
     // The first thread is not wanted.
     unsafe { CloseHandle(process.thread) };

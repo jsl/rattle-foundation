@@ -71,7 +71,9 @@ fn main() {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
     let script = work.join("pass.cmd");
-    std::fs::write(&script, format!("@\"{me}\" --echo %*\r\n")).unwrap();
+    // (`cmd.exe` reads a script in the console's code page, so the script doesn't name this program by its path)
+    std::fs::copy(&me, work.join("child.exe")).unwrap();
+    std::fs::write(&script, "@\"%~dp0child.exe\" --echo %*\r\n").unwrap();
 
     // Four threads for each kind, each with its own seed, printed in order.
     let mut threads = Vec::new();

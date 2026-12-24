@@ -6,7 +6,7 @@
 - a zero byte, a missing program, a directory, a file that is no program, a folder that is not there;
 - exit codes (0, 3, 255, 256, -1, 1000) of `cmd`, and those that a program gives to `process::exit` itself (all 32 bits), the environment (set, removed, cleared, Unicode) and the current folder;
 - a variable and a folder of `PATH` with a lone surrogate, which is not valid UTF-16: the child gets the variable as it is, and a program in the folder is found;
-- folders and programs with a name that Windows refuses, and a program name that begins with a drive (`C:tool`);
+- folders and programs with a name that Windows refuses, a program name that begins with a drive (`C:tool`), and a `PATH` that is only a drive (`C:`);
 - the three streams, and a megabyte on each of two pipes read without a deadlock;
 - `try_wait`, `kill` and `wait`;
 - `.bat` and `.cmd` files: Rust passes an argument on to them only if it can quote it, and refuses the others with `InvalidInput`;
