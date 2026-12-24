@@ -1,0 +1,21 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The build id of a patched executable.
+
+from Prim.Native.Nat use ℕ
+from Rattle.encoding.specs.Checksum use hash_of
+from Rattle.link.types use relink-Patch as Patch
+from RattleLemmas.Digits use to_le_bytes
+from RattleLemmas.Lists use flat_map
+from RattleLemmas.Widths use w64
+from std.List use List, [], ◌∷◌
+
+-- Each word counts as 8 bytes, with the lowest first.
+abbrev pub hash_of_words : List ℕ → ℕ
+hash_of_words words = hash_of (flat_map (to_le_bytes w64) words)
+
+abbrev pub after_patches : (id : ℕ) → List Patch → ℕ
+after_patches id [] = id
+after_patches id (it ∷ later) =
+    after_patches (hash_of_words [ id, it.offset, hash_of it.bytes ]) later

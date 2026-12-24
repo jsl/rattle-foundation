@@ -1,0 +1,64 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The build id after some patches doesn't forget the id before them.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.base.specs.Text use Bytes
+from Rattle.encoding.specs.Checksum use hash_of, lane_after, mix
+from Rattle.encoding.specs.Lemmas.Mixing use mix_injective_in_state, mix_injective_in_word
+from Rattle.encoding.specs.TheConstants use checksum-FOR_STATE as FOR_STATE
+from Rattle.link.specs.Internal.BuildId use after_patches, hash_of_words
+from Rattle.link.types use relink-Patch as Patch
+from RattleLemmas.Digits use from_le_bytes, to_le_bytes
+from RattleLemmas.Proofs.Digits use from_le_bytes-to_le_bytes
+from RattleLemmas.Widths use w64
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+mix-lt : (state word : ℕ) → mix state word < 2 ^ 64
+unfolding mix
+mix-lt state word = omega
+
+pub hash_of-lt : (bytes : Bytes) → hash_of bytes < 2 ^ 64
+unfolding hash_of
+hash_of-lt _ = mix-lt _ _
+
+abbrev lane_of : (word : ℕ) → ℕ
+lane_of word = mix FOR_STATE (from_le_bytes w64 (to_le_bytes w64 word))
+
+-- Three words are less than a block, so each has a lane of its own. The last lane reads zeros.
+hash_of_three : (first second third : ℕ)
+    → hash_of_words [ first, second, third ]
+      ≡ mix (mix (mix (mix 24 (lane_of first)) (lane_of second)) (lane_of third)) (mix FOR_STATE 0)
+unfolding hash_of lane_after
+hash_of_three _ _ _ = refl
+
+hash_injective_in_first : (first first' second third : ℕ)
+    → first < 2 ^ 64
+    → first' < 2 ^ 64
+    → hash_of_words [ first, second, third ] ≡ hash_of_words [ first', second, third ]
+    → first ≡ first'
+hash_injective_in_first first first' second third fits fits' same =
+    let start : 24 < 2 ^ 64 = omega in
+    let read = from_le_bytes-to_le_bytes w64 first fits in
+    let read' = from_le_bytes-to_le_bytes w64 first' fits' in
+    let all = sym (hash_of_three first second third) ∙ same ∙ hash_of_three first' second third in
+    let three = mix_injective_in_state _ _ _ (mix-lt _ _) (mix-lt _ _) all in
+    let two = mix_injective_in_state _ _ _ (mix-lt _ _) (mix-lt _ _) three in
+    let one = mix_injective_in_state _ _ _ (mix-lt _ _) (mix-lt _ _) two in
+    let lanes = mix_injective_in_word 24 _ _ start (mix-lt _ _) (mix-lt _ _) one in
+    sym read
+    ∙ mix_injective_in_word FOR_STATE _ _ omega
+      (omega only (read, fits)) (omega only (read', fits')) lanes
+    ∙ read'
+
+pub after_patches_injective : (patches : List Patch) (id id' : ℕ)
+    → id < 2 ^ 64
+    → id' < 2 ^ 64
+    → after_patches id patches ≡ after_patches id' patches
+    → id ≡ id'
+after_patches_injective [] _ _ _ _ same = same
+after_patches_injective (it ∷ later) id id' fits fits' same =
+    hash_injective_in_first id id' it.offset (hash_of it.bytes) fits fits'
+      (after_patches_injective later _ _ (hash_of-lt _) (hash_of-lt _) same)

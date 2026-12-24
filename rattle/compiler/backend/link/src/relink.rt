@@ -42,11 +42,15 @@ pub struct Patch {
 }
 
 impl Patch {
-    pub fn offset(&self) -> u64 {
+    pub fn offset(&self) -> u64
+        ensures { result ≡ self.now.offset }
+    {
         self.offset
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
         &self.bytes
     }
 }

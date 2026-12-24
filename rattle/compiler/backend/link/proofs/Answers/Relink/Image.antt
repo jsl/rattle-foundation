@@ -4,17 +4,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Image {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌-◌
+from Rattle.encoding.specs.Checksum use hash_of
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.link.crate.needs {𝓁} as goal
-from std.List use ◌∷◌
-from std.Path use ◌≡◌
+from Rattle.link.specs.Internal.BuildId use after_patches, hash_of_words
+from std.List use [], ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 pub relink-image-hash_all-loop-it-preserved : goal.relink-image-hash_all-loop-it-preserved-goal
 relink-image-hash_all-loop-it-preserved known =
     let it-loop = known.loop-it.invariant in
     let it-steps : known.loop-it.it-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       rw known.in-Some.is at known.next.ensures.value.lower in
-    loops.counted_step it-loop it-steps grind_qf
+    let it = known.in-Some.field-0.now in
+    let later = known.borrow-next.new in
+    let hashed : known.hash_words-id.result
+        ≡ hash_of_words [ known.loop-it.id, it.offset, hash_of it.bytes ] =
+      cc in
+    loops.counted_step it-loop it-steps
+      (ap (λ id. after_patches id later) hashed
+        ∙ ap (after_patches known.loop-it.id) (sym it-steps)
+        ∙ it-loop.holds)
 
 pub relink-image-impl-Image-record_object-definitions-3-preserved :
     goal.relink-image-impl-Image-record_object-definitions-3-preserved-goal

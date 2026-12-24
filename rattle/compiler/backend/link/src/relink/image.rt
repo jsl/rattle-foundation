@@ -3,16 +3,18 @@
 
 //! Where everything is in an executable, and what room is left.
 
+ghost { from Rattle.link.specs.Internal.BuildId use after_patches };
+
 use super::changes::is_label;
 use super::{Patch, spare};
 use crate::Rope;
+use crate::elf::build_id::{hash_bytes, hash_words};
 use crate::elf::{self, BUILD_ID_VALUE_OFFSET, SYMBOL_BYTES, symbols};
 use crate::layout::Layout;
 use crate::section::{POINTER_ENTRY_BYTES, Section};
 use limits::{SPARE_NAME_BYTES, SPARE_SYMBOLS};
 use object::{Contents, Declaration, Definition, Field, Marker, Object, Runtime, Symbol};
 use std::collections::HashMap;
-use std::hash::{FoldHasher, Hasher};
 
 /// Every item's room starts and ends at a multiple of this.
 const SLOT_ALIGNMENT: u64 = 16;
@@ -102,7 +104,7 @@ impl Image {
     /// `file` was linked from `objects`, the last of which is the spare room. Gives `None` if it can't be patched.
     pub fn new(objects: &[Object], layout: &Layout<'_>, file: &Rope) -> Option<Self> {
         // The first run has the whole link's build id, and both tables begin with a null entry.
-        let mut image = Image::empty(layout, hash(0, file.runs().first()?.parts().0));
+        let mut image = Image::empty(layout, hash_bytes(file.runs().first()?.parts().0));
         let mut next = Cursor {
             entry: Entry { index: 1, name: 1 },
             pointer: layout.sizes().start(Section::Pointers),
@@ -511,16 +513,13 @@ fn jump(from: u64, to: u64) -> Vec<u8> {
     bytes
 }
 
-fn hash_all(mut id: u64, patches: &[Patch]) -> u64 {
+/// Each patch counts by its place and bytes, and by all before it. Two different ids stay different after the same
+/// patches (`lemmas/BuildId.antt`).
+fn hash_all(mut id: u64, patches: &[Patch]) -> u64
+    ensures { result ≡ after_patches id patches.now }
+{
     for it in patches {
-        id = hash(id ^ it.offset(), it.bytes());
+        id = hash_words(&[id, it.offset(), hash_bytes(it.bytes())]);
     }
     id
-}
-
-fn hash(seed: u64, bytes: &[u8]) -> u64 {
-    let mut hasher = FoldHasher::default();
-    hasher.write_u64(seed);
-    hasher.write(bytes);
-    hasher.finish()
 }

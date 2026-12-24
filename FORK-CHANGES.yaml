@@ -711,9 +711,9 @@ files:
   - {"path": "rattle/tests/programs/assuming/variants.sh", "change": "edited", "why": "Test that refusal, and the verdict's own for a constant of one letter"}
   - {"path": "skills/rattle/SKILL.md", "change": "edited", "why": "`Some LIMIT` in a clause's pattern is refused"}
   - {"path": "skills/rattle/references/errors.md", "change": "edited", "why": "The error for a constant or a literal in a clause's pattern"}
-  - {"path": "rattle/compiler/backend/link/src/elf.rt", "change": "edited", "why": "Declare the module `lines`, which adds DWARF line tables after the unloaded section headers (#234)"}
+  - {"path": "rattle/compiler/backend/link/src/elf.rt", "change": "edited", "why": "Declare the module `lines`, which adds DWARF line tables after the unloaded section headers (#234); the module `build_id` is open to the crate, for the relinker (#496)"}
   - {"path": "rattle/compiler/backend/link/src/elf/sections.rt", "change": "edited", "why": "Reserve three empty section headers for a debug build's line tables, so the loaded bytes don't change with `-g` (#234)"}
-  - {"path": "rattle/compiler/backend/link/tests/src/file.rt", "change": "edited", "why": "The three empty section headers, and tests of the line tables that follow the header table (#234)"}
+  - {"path": "rattle/compiler/backend/link/tests/src/file.rt", "change": "edited", "why": "The three empty section headers, and tests of the line tables that follow the header table (#234); a test that the build id doesn't forget what is before a certain number (#496)"}
   - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "Declare the module `positions`, the file and line of each function (#234)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`-g` and `--debug-info`, which only `build` takes, and not with `--incremental`, `--watch`, `--image` or Windows (#234)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`link_inputs` adds line tables to a debug build's executable (#234)"}
@@ -1396,3 +1396,13 @@ files:
   - {"path": "rattle/compiler/resolve/src/definitions.rt", "change": "edited", "why": "`Version`: which modules see an impl of the library's, those whose operations are checked or those whose comparisons have no laws. `rattle build --unproved` checks plain Rattle's operations, and gave it the dialect's comparisons too."}
   - {"path": "rattle/compiler/resolve/src/definitions/members.rt", "change": "edited", "why": "`is_in_use` goes by `Version`, so an unproved build of plain Rattle keeps the library's own comparisons."}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "`second_versions_test`: each method that the library has in two versions compiles in plain Rattle, with the checks at run time and without."}
+  - {"path": "rattle/compiler/backend/link/BUILD.bazel", "change": "edited", "why": "It depends on `compiler/encoding`, whose checksum makes the build ids (#496)"}
+  - {"path": "rattle/compiler/backend/link/src/elf/build_id.rt", "change": "edited", "why": "The build id is made with the checksum of `compiler/encoding`: `FoldHasher` forgets what is before a certain number; the contracts of `hash_words` and `hash_bytes` say which hash they are; how many words the pieces and the holes of a rope give is hashed too (#496)"}
+  - {"path": "rattle/compiler/backend/link/src/relink/image.rt", "change": "edited", "why": "The new id of a patched executable is made with the checksum of `compiler/encoding`: `FoldHasher` could forget the first link and the patches before; the contract of `hash_all` says what it gives (#496)"}
+  - {"path": "rattle/compiler/backend/link/tests/src/relink.rt", "change": "edited", "why": "Tests that the id after a patch depends on the first link, and that two ids stay different after the same patches (#496)"}
+  - {"path": "rattle/compiler/backend/link/src/relink.rt", "change": "edited", "why": "Contracts of `Patch::offset` and `Patch::bytes`, for the proof of the new build id (#496)"}
+  - {"path": "rattle/compiler/backend/link/specs/Internal.antt", "change": "edited", "why": "Names `BuildId`, what the build id of a patched executable is (#496)"}
+  - {"path": "rattle/compiler/backend/link/specs/Lemmas.antt", "change": "edited", "why": "Names `BuildId`, the proof that the build id after some patches doesn't forget the one before them (#496)"}
+  - {"path": "rattle/compiler/backend/link/proofs/Answers/Elf/BuildId.antt", "change": "edited", "why": "The proof of the contract of `hash_bytes`, and new names of known facts for `hash_rope` (#496)"}
+  - {"path": "rattle/compiler/backend/link/proofs/Answers/Relink/Image.antt", "change": "edited", "why": "The proof of the contract of `hash_all` (#496)"}
+  - {"path": "rattle/compiler/backend/link/proofs/Invariants/Relink/Image.antt", "change": "edited", "why": "The loop invariant for the contract of `hash_all` (#496)"}

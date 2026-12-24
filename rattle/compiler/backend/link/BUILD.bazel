@@ -13,6 +13,7 @@ rattle_library(
     deps = [
         "//compiler/backend/object",
         "//compiler/base",
+        "//compiler/encoding",
         "//compiler/lemmas/goals:goal_lemmas",
         "//compiler/lemmas/std:std_lemmas",
         "//compiler/limits",

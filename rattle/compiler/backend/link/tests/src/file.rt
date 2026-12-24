@@ -327,3 +327,17 @@ fn the_build_id_depends_on_contents_and_names() {
     assert_ne!(original, section(&executable("b", 7), BUILD_ID));
     assert_ne!(original, section(&executable("a", 8), BUILD_ID));
 }
+
+/// `FoldHasher`, which made the build id before, forgot all of a piece before this number, where that was the second
+/// word of 16 bytes.
+#[test]
+fn the_build_id_depends_on_what_is_before_any_number() {
+    let with_first = |first: u8| {
+        let mut bytes = vec![first; 8];
+        bytes.extend_from_slice(&0x9e37_79b9_7f4a_7c15u64.to_le_bytes());
+        bytes.extend_from_slice(&[0; 16]);
+        let constant = define("a", Contents::Constant(Data::new(bytes, Vec::new(), 16)));
+        link_on(1, vec![object_of(vec![constant])]).expect("the program links")
+    };
+    assert_ne!(section(&with_first(1), BUILD_ID), section(&with_first(2), BUILD_ID));
+}

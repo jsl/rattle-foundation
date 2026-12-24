@@ -20,7 +20,7 @@ ghost { from Rattle.link.specs.Loading use FitsIn, IsStaticPie, WhenLoaded };
 ghost { from Rattle.link.specs.Memory use pointer_entry };
 ghost { from Rattle.link.specs.TheConstants use section-PAGE_BYTES as PAGE_BYTES };
 
-mod build_id;
+pub(crate) mod build_id;
 mod format;
 pub mod lines;
 mod sections;
