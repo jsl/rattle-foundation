@@ -1,0 +1,660 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `replay` of `stack/jobs/src/durable.rs`, as a transcript, and what it makes of the bytes that a
+-- crash in `append` leaves. `apply` and the checksum are any functions; what is asked of the checksum
+-- and of the payload is `Detects` and `HoldsNone`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleDisk.Disk use Action, AfterCrash, AtEveryPoint, Bytes, Disk, Name, act, content, run
+from RattleDiskPrograms.Log use
+    Appending, Torn, Whole, append, append_is_safe, newest, torn_parts, torn_tears
+from native.Bool use
+    eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-false_iff,
+    ltb-eq-true_iff
+from native.Decide use dec_lt
+from native.List use drop, drop_left, get_or, length, length-append, take, take-length, take_left
+from native.Nat use zero-add
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, flatten, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+weaker : {P Q : Disk → Type 0}
+    → ((at : Disk) → P at → Q at)
+    → (disk : Disk) (actions : List Action) → AtEveryPoint (AfterCrash P) disk actions
+    → AtEveryPoint (AfterCrash Q) disk actions
+weaker all disk [] it = λ after crash. all after (it after crash)
+weaker all disk (action ∷ rest) it =
+    (λ after crash. all after (it.0 after crash), weaker all (act disk action) rest it.1)
+
+-- `u32::from_le_bytes` and `to_le_bytes`.
+abbrev pub word_of : (a b c d : ℕ) → ℕ
+word_of a b c d = a + 256 * (b + 256 * (c + 256 * d))
+
+abbrev pub byte : (index n : ℕ) → ℕ
+byte zero n = n % 256
+byte (suc index) n = byte index (n / 256)
+
+pub record Sum : Type 0 where
+  pub s0 : ℕ
+  pub s1 : ℕ
+  pub s2 : ℕ
+  pub s3 : ℕ
+
+abbrev pub all_zeros : Bytes → Bool
+all_zeros [] = true
+all_zeros (first ∷ rest) = eqb first 0 && all_zeros rest
+
+pub data Next : Type 0 where
+  -- The file ends, or what is left is a last record that isn't whole, or zeros.
+  ends : Next
+  damaged : Next
+  found : (body : Bytes) → Next
+
+pub data Outcome (S : Type 0) : Type 0 where
+  -- The state, and how many bytes the complete records take.
+  done : S → ℕ → Outcome S
+  corrupt : Outcome S
+  -- Out of fuel, which the Rust hasn't.
+  unfinished : Outcome S
+
+mod _ {S : Type 0} (apply : S → Bytes → Option S) (checksum : (length : ℕ) → Bytes → Sum)
+    (max_body : ℕ) where
+  abbrev pub record_of : Bytes → Bytes
+  record_of body =
+      let n = length body in
+      let sum = checksum n body in
+      byte 0 n
+      ∷ byte 1 n
+      ∷ byte 2 n
+      ∷ byte 3 n
+      ∷ (255 - byte 0 n)
+      ∷ (255 - byte 1 n)
+      ∷ (255 - byte 2 n)
+      ∷ (255 - byte 3 n)
+      ∷ sum.s0
+      ∷ sum.s1
+      ∷ sum.s2
+      ∷ sum.s3
+      ∷ body
+
+  abbrev pub same_sum : Sum → (a b c d : ℕ) → Bool
+  same_sum sum a b c d = eqb a sum.s0 && (eqb b sum.s1 && (eqb c sum.s2 && eqb d sum.s3))
+
+  abbrev pub all_match : (a b c d e f g h : ℕ) → Bool
+  all_match a b c d e f g h =
+      eqb e (255 - a) && (eqb f (255 - b) && (eqb g (255 - c) && eqb h (255 - d)))
+
+  -- `length_in`: the length matches its complement and a record can have it.
+  abbrev pub good_length : (a b c d e f g h : ℕ) → Bool
+  good_length a b c d e f g h =
+      all_match a b c d e f g h && (ltb 0 (word_of a b c d) && leb (word_of a b c d) max_body)
+
+  -- A byte of the length and its complement: they match, or one of them is zero.
+  abbrev pub torn_byte : (a e : ℕ) → Bool
+  torn_byte a e = eqb e (255 - a) || (eqb a 0 || eqb e 0)
+
+  -- `length_is_torn`.
+  abbrev pub torn_length : (a b c d e f g h : ℕ) → Bool
+  torn_length a b c d e f g h =
+      (torn_byte a e && (torn_byte b f && (torn_byte c g && torn_byte d h)))
+      && not (all_match a b c d e f g h)
+
+  abbrev pub whole_here : Bytes → Bool
+  whole_here (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest) =
+      good_length a b c d e f g h
+      && (leb (word_of a b c d) (length rest)
+          && same_sum (checksum (word_of a b c d) (take (word_of a b c d) rest)) i j k l)
+  whole_here _ = false
+
+  -- `holds_a_record`: a whole record starts at one of these bytes.
+  abbrev pub holds_a_record : Bytes → Bool
+  holds_a_record [] = false
+  holds_a_record (first ∷ rest) = whole_here (first ∷ rest) || holds_a_record rest
+
+  -- A wrong checksum: the last record is torn if it ends where the file does.
+  abbrev pub check_body : (n i j k l : ℕ) → Bytes → Next
+  check_body n i j k l rest = cond (ltb (length rest) n) ends (
+      cond (same_sum (checksum n (take n rest)) i j k l) (found (take n rest))
+        (cond (eqb (length rest) n) ends damaged))
+
+  -- `is_torn_tail`, for a length that is no good.
+  abbrev pub torn_tail : (a b c d e f g h : ℕ) → Bytes → Bool
+  torn_tail a b c d e f g h rest =
+      torn_length a b c d e f g h && (leb (length rest) max_body && not (holds_a_record rest))
+
+  -- One turn of the loop. A file of fewer than 12 bytes has no whole header.
+  abbrev pub next : Bytes → Next
+  next (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest) =
+      cond (good_length a b c d e f g h) (check_body (word_of a b c d) i j k l rest) (
+        cond (all_zeros (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)) ends
+          (cond (torn_tail a b c d e f g h rest) ends damaged))
+  next _ = ends
+
+  abbrev pub replay : (fuel : ℕ) → S → (kept : ℕ) → Bytes → Outcome S
+  replay zero state kept bytes = unfinished
+  replay (suc fuel) state kept bytes = elim (next bytes) [
+    | ends ↦ done state kept
+    | damaged ↦ corrupt
+    | found body ↦ elim (apply state body) [
+      | none ↦ corrupt
+      | some after ↦ replay fuel after (kept + (12 + length body)) (drop (12 + length body) bytes)
+    ]
+  ]
+
+  -- ---- A record that is whole
+
+  abbrev pub Fine : Bytes → Type 0
+  Fine body = (0 < length body) × (length body ≤ max_body) × (max_body < 256 * 256 * 256 * 256)
+
+  bytes_give_word :
+      (n : ℕ) → n < 256 * 256 * 256 * 256 → word_of (byte 0 n) (byte 1 n) (byte 2 n) (byte 3 n) ≡ n
+  bytes_give_word n small = grind
+
+  eqb_itself : (n : ℕ) → eqb n n ≡ true
+  eqb_itself n = (eqb-eq-true_iff n n).1 refl
+
+  below : {m n : ℕ} → m < n → ltb m n ≡ true
+  below {m} {n} it = (ltb-eq-true_iff m n).1 it
+
+  not_below : {m n : ℕ} → n ≤ m → ltb m n ≡ false
+  not_below {m} {n} it = (ltb-eq-false_iff m n).1 it
+
+  good_whole : (body : Bytes)
+      → Fine body
+      → good_length
+          (byte 0 (length body))
+          (byte 1 (length body))
+          (byte 2 (length body))
+          (byte 3 (length body))
+          (255 - byte 0 (length body))
+          (255 - byte 1 (length body))
+          (255 - byte 2 (length body))
+          (255 - byte 3 (length body))
+        ≡ true
+  good_whole body fine =
+      rw (eqb_itself (255 - byte 0 (length body)), eqb_itself (255 - byte 1 (length body)),
+          eqb_itself (255 - byte 2 (length body)), eqb_itself (255 - byte 3 (length body)),
+          bytes_give_word (length body) (omega (fine.1, fine.2)), below fine.0,
+          (leb-eq-true_iff (length body) max_body).1 fine.1)
+        refl
+
+  same_itself : (sum : Sum) → same_sum sum sum.s0 sum.s1 sum.s2 sum.s3 ≡ true
+  same_itself sum =
+      rw (eqb_itself sum.s0, eqb_itself sum.s1, eqb_itself sum.s2, eqb_itself sum.s3) refl
+
+  whole_body : (body rest : Bytes)
+      → let sum : Sum = checksum (length body) body in
+        check_body (length body) sum.s0 sum.s1 sum.s2 sum.s3 (body ++ rest) ≡ found body
+  whole_body body rest =
+      rw (length-append body rest,
+          not_below {m = length body + length rest} {n = length body} omega, take_left body rest,
+          same_itself (checksum (length body) body))
+        refl
+
+  -- A whole record is read, whatever follows it.
+  pub next_whole : (body rest : Bytes) → Fine body → next (record_of body ++ rest) ≡ found body
+  next_whole body rest fine =
+      let sum : Sum = checksum (length body) body in
+      rw (good_whole body fine) (
+        ap (λ n. check_body n sum.s0 sum.s1 sum.s2 sum.s3 (body ++ rest))
+          (bytes_give_word (length body) (omega (fine.1, fine.2)))
+        ∙ whole_body body rest)
+
+  -- ---- A record that is torn
+
+  -- No longer than the record, and each byte is the record's or zero.
+  abbrev pub Tear : (whole bytes : Bytes) → Type 0
+  Tear whole bytes =
+      (length bytes ≤ length whole)
+      × ((i : ℕ)
+          → i < length bytes
+          → (get_or bytes i 0 ≡ get_or whole i 0) ⊎ (get_or bytes i 0 ≡ 0))
+
+  -- What the checksum is trusted with: no torn body of the full length has the checksum that stands
+  -- before it. FNV-1a is not proof against every payload, so this is a premise on each record.
+  abbrev pub Detects : Bytes → Type 0
+  Detects body =
+      (i j k l : ℕ) (rest : Bytes)
+      → Tear (record_of body) (
+          byte 0 (length body)
+          ∷ byte 1 (length body)
+          ∷ byte 2 (length body)
+          ∷ byte 3 (length body)
+          ∷ (255 - byte 0 (length body))
+          ∷ (255 - byte 1 (length body))
+          ∷ (255 - byte 2 (length body))
+          ∷ (255 - byte 3 (length body))
+          ∷ i
+          ∷ j
+          ∷ k
+          ∷ l
+          ∷ rest)
+      → length rest ≡ length body
+      → same_sum (checksum (length body) rest) i j k l ≡ true
+      → rest ≡ body
+
+  -- What is asked of the payload: whatever part of the record came, no whole record stands in it. If
+  -- one does, and the length is torn as well, `replay` refuses the file, for that record may be one
+  -- that was synced.
+  abbrev pub HoldsNone : Bytes → Type 0
+  HoldsNone body =
+      (a b c d e f g h i j k l : ℕ) (rest : Bytes)
+      → Tear (record_of body) (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+      → holds_a_record rest ≡ false
+
+  and_true : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+  and_true true b e = (refl, e)
+  and_true false b e = absurd (false≢true e)
+
+  equal_if : {m n : ℕ} → eqb m n ≡ true → m ≡ n
+  equal_if {m} {n} it = (eqb-eq-true_iff m n).0 it
+
+  -- A byte of the length and its complement can't both be torn unnoticed.
+  length_byte :
+      (x y b : ℕ) → b < 256 → (x ≡ b) ⊎ (x ≡ 0) → (y ≡ 255 - b) ⊎ (y ≡ 0) → y ≡ 255 - x → x ≡ b
+  length_byte x y b small (inl e) _ _ = e
+  length_byte x y b small (inr e) (inl f) g = omega
+  length_byte x y b small (inr e) (inr f) g = omega
+
+  or_right : (a : Bool) → a || true ≡ true
+  or_right true = refl
+  or_right false = refl
+
+  torn_pair : (x y b : ℕ) → (x ≡ b) ⊎ (x ≡ 0) → (y ≡ 255 - b) ⊎ (y ≡ 0) → torn_byte x y ≡ true
+  torn_pair x y b (inl e) (inl f) = rw (f, e, eqb_itself (255 - b)) refl
+  torn_pair x y b (inr e) _ = subst (λ n. torn_byte n y ≡ true) (sym e) (or_right (eqb y 255))
+  torn_pair x y b (inl _) (inr f) =
+      subst (λ n. torn_byte x n ≡ true) (sym f)
+        (ap (λ it. eqb 0 (255 - x) || it) (or_right (eqb x 0)) ∙ or_right (eqb 0 (255 - x)))
+
+  is_byte : (index n : ℕ) → byte index n < 256
+  is_byte zero n = grind
+  is_byte (suc index) n = is_byte index (n / 256)
+
+  abbrev pub Fate : (body bytes : Bytes) → Type 0
+  Fate body bytes = (next bytes ≡ ends) ⊎ (bytes ≡ record_of body)
+
+  mod _ (body : Bytes) (fine : Fine body) (detects : Detects body)
+      (holds_none : HoldsNone body) where
+    full_length : (i j k l : ℕ) (rest : Bytes)
+        → Tear (record_of body) (
+            byte 0 (length body)
+            ∷ byte 1 (length body)
+            ∷ byte 2 (length body)
+            ∷ byte 3 (length body)
+            ∷ (255 - byte 0 (length body))
+            ∷ (255 - byte 1 (length body))
+            ∷ (255 - byte 2 (length body))
+            ∷ (255 - byte 3 (length body))
+            ∷ i
+            ∷ j
+            ∷ k
+            ∷ l
+            ∷ rest)
+        → (check_body (length body) i j k l rest ≡ ends)
+          ⊎ (Path Bytes
+              (i ∷ j ∷ k ∷ l ∷ rest)
+              let sum : Sum = checksum (length body) body in
+                sum.s0 ∷ sum.s1 ∷ sum.s2 ∷ sum.s3 ∷ body)
+    full_length i j k l rest tear = elim (dec_lt (length rest) (length body)) [
+      | yes short ↦ inl (rw (below short) refl)
+      | no long ↦
+          let same_length : length rest ≡ length body = omega (tear.0, long) in
+          let whole : take (length body) rest ≡ rest =
+            ap (λ n. take n rest) (sym same_length) ∙ take-length rest in
+          let not_short : ltb (length rest) (length body) ≡ false = not_below (omega same_length) in
+          judged whole not_short same_length (same_sum (checksum (length body) rest) i j k l) refl
+    ]
+      where
+        judged :
+            take (length body) rest ≡ rest
+            → ltb (length rest) (length body) ≡ false
+            → length rest ≡ length body
+            → (verdict : Bool) → same_sum (checksum (length body) rest) i j k l ≡ verdict
+            → (check_body (length body) i j k l rest ≡ ends)
+              ⊎ (Path Bytes
+                  (i ∷ j ∷ k ∷ l ∷ rest)
+                  let sum : Sum = checksum (length body) body in
+                    sum.s0 ∷ sum.s1 ∷ sum.s2 ∷ sum.s3 ∷ body)
+        judged whole not_short same_length false e =
+            inl (rw (not_short, whole, e, same_length, eqb_itself (length body)) refl)
+        judged whole not_short same_length true e =
+            let same : rest ≡ body = detects i j k l rest tear same_length e in
+            let sums : same_sum (checksum (length body) body) i j k l ≡ true =
+              subst (λ it. same_sum (checksum (length body) it) i j k l ≡ true) same e in
+            let one = and_true _ _ sums in
+            let two = and_true _ _ one.1 in
+            let three = and_true _ _ two.1 in
+            let sum : Sum = checksum (length body) body in
+            let i_is : i ≡ sum.s0 = equal_if one.0 in
+            let j_is : j ≡ sum.s1 = equal_if two.0 in
+            let k_is : k ≡ sum.s2 = equal_if three.0 in
+            let l_is : l ≡ sum.s3 = equal_if three.1 in inr (rw (i_is, j_is, k_is, l_is, same) refl)
+
+    whole_header : (a b c d e f g h i j k l : ℕ) (rest : Bytes)
+        → Tear (record_of body) (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+        → all_match a b c d e f g h ≡ true
+        → Path Bytes
+            [ a, b, c, d, e, f, g, h ]
+            let n = length body in
+              [ byte 0 n, byte 1 n, byte 2 n, byte 3 n, 255 - byte 0 n, 255 - byte 1 n,
+                255 - byte 2 n, 255 - byte 3 n ]
+    whole_header a b c d e f g h i j k l rest tear good =
+        let n = length body in
+        let one = and_true _ _ good in
+        let two = and_true _ _ one.1 in
+        let three = and_true _ _ two.1 in
+        let ea : e ≡ 255 - a = equal_if one.0 in
+        let fb : f ≡ 255 - b = equal_if two.0 in
+        let gc : g ≡ 255 - c = equal_if three.0 in
+        let hd : h ≡ 255 - d = equal_if three.1 in
+        let a_is : a ≡ byte 0 n =
+          length_byte a e (byte 0 n) (is_byte 0 n) (tear.1 0 omega) (tear.1 4 omega) ea in
+        let b_is : b ≡ byte 1 n =
+          length_byte b f (byte 1 n) (is_byte 1 n) (tear.1 1 omega) (tear.1 5 omega) fb in
+        let c_is : c ≡ byte 2 n =
+          length_byte c g (byte 2 n) (is_byte 2 n) (tear.1 2 omega) (tear.1 6 omega) gc in
+        let d_is : d ≡ byte 3 n =
+          length_byte d h (byte 3 n) (is_byte 3 n) (tear.1 3 omega) (tear.1 7 omega) hd in
+        rw (ea, fb, gc, hd, a_is, b_is, c_is, d_is) refl
+
+    -- `good_length` of a header in a list.
+    abbrev header_good : Bytes → Bool
+    header_good (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ _) = good_length a b c d e f g h
+    header_good _ = false
+
+    long_record : (a b c d e f g h i j k l : ℕ) (rest : Bytes)
+        → Tear (record_of body) (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+        → (verdict : Bool) → good_length a b c d e f g h ≡ verdict
+        → Fate body (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+    long_record a b c d e f g h i j k l rest tear false bad =
+        zeros (all_zeros (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)) refl
+      where
+        n : ℕ
+        n = length body
+
+        pairs : (torn_byte a e && (torn_byte b f && (torn_byte c g && torn_byte d h))) ≡ true
+        pairs =
+            rw (torn_pair a e (byte 0 n) (tear.1 0 omega) (tear.1 4 omega),
+                torn_pair b f (byte 1 n) (tear.1 1 omega) (tear.1 5 omega),
+                torn_pair c g (byte 2 n) (tear.1 2 omega) (tear.1 6 omega),
+                torn_pair d h (byte 3 n) (tear.1 3 omega) (tear.1 7 omega))
+              refl
+
+        -- If all matched, the length would be the record's own, and so good.
+        no_match : (it : Bool) → all_match a b c d e f g h ≡ it → it ≡ false
+        no_match false is = refl
+        no_match true is = absurd (false≢true (
+              sym bad
+              ∙ ap header_good (whole_header a b c d e f g h i j k l rest tear is)
+              ∙ good_whole body fine))
+
+        is_torn : torn_tail a b c d e f g h rest ≡ true
+        is_torn =
+            rw (pairs, no_match _ refl, holds_none a b c d e f g h i j k l rest tear,
+                (leb-eq-true_iff (length rest) max_body).1 (omega (tear.0, fine.1)))
+              refl
+
+        zeros : (it : Bool)
+            → all_zeros (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest) ≡ it
+            → Fate body (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+        zeros true is = inl (
+            rw bad
+              (ap (λ it. cond it ends (cond (torn_tail a b c d e f g h rest) ends damaged)) is))
+        zeros false is = inl (
+            rw bad (
+              ap (λ it. cond it ends (cond (torn_tail a b c d e f g h rest) ends damaged)) is
+              ∙ ap (λ it. cond it ends damaged) is_torn))
+    long_record a b c d e f g h i j k l rest tear true good =
+        let n : ℕ = length body in
+        let header = whole_header a b c d e f g h i j k l rest tear (and_true _ _ good).0 in
+        let same : Path Bytes (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest) (
+            byte 0 n
+            ∷ byte 1 n
+            ∷ byte 2 n
+            ∷ byte 3 n
+            ∷ (255 - byte 0 n)
+            ∷ (255 - byte 1 n)
+            ∷ (255 - byte 2 n)
+            ∷ (255 - byte 3 n)
+            ∷ i
+            ∷ j
+            ∷ k
+            ∷ l
+            ∷ rest) =
+          ap (λ it. it ++ (i ∷ j ∷ k ∷ l ∷ rest)) header in
+        let judged = full_length i j k l rest (subst (Tear (record_of body)) same tear) in
+        let is_check : next (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest)
+            ≡ check_body n i j k l rest =
+          ap next same
+          ∙ rw (good_whole body fine)
+              (ap (λ m. check_body m i j k l rest) (bytes_give_word n (omega (fine.1, fine.2)))) in
+        elim judged [
+          | inl it ↦ inl (is_check ∙ it)
+          | inr it ↦ inr (
+              same
+              ∙ ap
+                  (λ more.
+                    byte 0 n
+                    ∷ byte 1 n
+                    ∷ byte 2 n
+                    ∷ byte 3 n
+                    ∷ (255 - byte 0 n)
+                    ∷ (255 - byte 1 n)
+                    ∷ (255 - byte 2 n)
+                    ∷ (255 - byte 3 n)
+                    ∷ more)
+                  it)
+        ]
+
+    -- What one turn makes of a torn record: it ends there, or it was whole.
+    pub torn_record : (bytes : Bytes) → Tear (record_of body) bytes → Fate body bytes
+    torn_record [] tear = inl refl
+    torn_record [ a ] tear = inl refl
+    torn_record [ a, b ] tear = inl refl
+    torn_record [ a, b, c ] tear = inl refl
+    torn_record [ a, b, c, d ] tear = inl refl
+    torn_record [ a, b, c, d, e ] tear = inl refl
+    torn_record [ a, b, c, d, e, f ] tear = inl refl
+    torn_record [ a, b, c, d, e, f, g ] tear = inl refl
+    torn_record [ a, b, c, d, e, f, g, h ] tear = inl refl
+    torn_record [ a, b, c, d, e, f, g, h, i ] tear = inl refl
+    torn_record [ a, b, c, d, e, f, g, h, i, j ] tear = inl refl
+    torn_record [ a, b, c, d, e, f, g, h, i, j, k ] tear = inl refl
+    torn_record (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ rest) tear =
+        long_record a b c d e f g h i j k l rest tear (good_length a b c d e f g h) refl
+
+  -- ---- The whole file
+
+  abbrev pub log_of : List Bytes → Bytes
+  log_of [] = []
+  log_of (body ∷ rest) = record_of body ++ log_of rest
+
+  abbrev pub AllFine : List Bytes → Type 0
+  AllFine [] = Unit {0}
+  AllFine (body ∷ rest) = Fine body × AllFine rest
+
+  -- The state after these bodies, all of which apply.
+  abbrev pub Applied : S → List Bytes → S → Type 0
+  Applied state [] after = state ≡ after
+  Applied state (body ∷ rest) after =
+      (one : S) × (apply state body ≡ some one) × Applied one rest after
+
+  drop_whole : (body rest : Bytes) → drop (12 + length body) (record_of body ++ rest) ≡ rest
+  drop_whole body rest =
+      let long : 12 + length body ≡ length (record_of body) = omega in
+      ap (λ n. drop n (record_of body ++ rest)) long ∙ drop_left (record_of body) rest
+
+  replay_one : (fuel : ℕ) (state after : S) (kept : ℕ) (body rest : Bytes)
+      → Fine body
+      → apply state body ≡ some after
+      → replay (suc fuel) state kept (record_of body ++ rest)
+        ≡ replay fuel after (kept + (12 + length body)) rest
+  replay_one fuel state after kept body rest fine applies =
+      rw (next_whole body rest fine, applies)
+        (ap (λ left. replay fuel after (kept + (12 + length body)) left) (drop_whole body rest))
+
+  -- The whole records at the front are read, and then the rest.
+  pub replay_all : (fuel : ℕ) (state after : S) (kept : ℕ) (bodies : List Bytes) (rest : Bytes)
+      → AllFine bodies
+      → Applied state bodies after
+      → replay (length bodies + fuel) state kept (log_of bodies ++ rest)
+        ≡ replay fuel after (kept + length (log_of bodies)) rest
+  replay_all fuel state after kept [] rest fine applied =
+      let none_kept : kept ≡ kept + 0 = omega in
+      rw (zero-add fuel, applied) (ap (λ n. replay fuel after n rest) none_kept)
+  replay_all fuel state after kept (body ∷ bodies) rest fine applied =
+      let turns : suc (length bodies) + fuel ≡ suc (length bodies + fuel) = omega in
+      ap (λ n. replay n state kept (log_of (body ∷ bodies) ++ rest)) turns
+      ∙ ap (replay (suc (length bodies + fuel)) state kept)
+          (append_assoc (record_of body) (log_of bodies) rest)
+      ∙ replay_one (length bodies + fuel) state applied.0 kept body (log_of bodies ++ rest) fine.0
+          applied.1
+      ∙ replay_all fuel applied.0 after (kept + (12 + length body)) bodies rest fine.1 applied.2
+      ∙ ap (λ n. replay fuel after n rest)
+          (rw (length-append (record_of body) (log_of bodies)) omega)
+
+  -- After a crash in an `append`: the synced records, or those and the new one if all of it came.
+  pub after_a_crash : (state after last : S) (bodies : List Bytes) (body tail : Bytes) (fuel : ℕ)
+      → AllFine bodies
+      → Fine body
+      → Detects body
+      → HoldsNone body
+      → Applied state bodies after
+      → apply after body ≡ some last
+      → Tear (record_of body) tail
+      → let left : Outcome S =
+          replay (length bodies + suc (suc fuel)) state 0 (log_of bodies ++ tail) in
+        (left ≡ done after (length (log_of bodies)))
+        ⊎ ((tail ≡ record_of body)
+            × (left ≡ done last (length (log_of bodies) + length (record_of body))))
+  after_a_crash state after last bodies body tail fuel fine fine_too detects holds_none applied
+        applies tear =
+      let front =
+        replay_all (suc (suc fuel)) state after 0 bodies tail fine applied
+        ∙ ap (λ n. replay (suc (suc fuel)) after n tail) (zero-add (length (log_of bodies))) in
+      let same_length : length (log_of bodies) + (12 + length body)
+          ≡ length (log_of bodies) + length (record_of body) =
+        omega in
+      elim (torn_record body fine_too detects holds_none tail tear) [
+        | inl it ↦ inl (front ∙ rw it refl)
+        | inr it ↦ inr (it,
+            front
+              ∙ ap (replay (suc (suc fuel)) after (length (log_of bodies)))
+                  (it ∙ sym (append-nil (record_of body)))
+              ∙ replay_one (suc fuel) after last (length (log_of bodies)) body [] fine_too applies
+              ∙ ap (done last) same_length)
+      ]
+
+  -- A wrong checksum with anything after the record isn't a tear.
+  pub a_wrong_sum_before_more : (body rest : Bytes) (i j k l : ℕ)
+      → Fine body
+      → length body < length rest
+      → same_sum (checksum (length body) (take (length body) rest)) i j k l ≡ false
+      → next (
+          byte 0 (length body)
+          ∷ byte 1 (length body)
+          ∷ byte 2 (length body)
+          ∷ byte 3 (length body)
+          ∷ (255 - byte 0 (length body))
+          ∷ (255 - byte 1 (length body))
+          ∷ (255 - byte 2 (length body))
+          ∷ (255 - byte 3 (length body))
+          ∷ i
+          ∷ j
+          ∷ k
+          ∷ l
+          ∷ rest)
+        ≡ damaged
+  a_wrong_sum_before_more body rest i j k l fine more wrong =
+      let longer : eqb (length rest) (length body) ≡ false =
+        (eqb-eq-false_iff (length rest) (length body)).1 λ e. omega (e, more) in
+      rw (good_whole body fine) (
+        ap (λ n. check_body n i j k l rest) (bytes_give_word (length body) (omega (fine.1, fine.2)))
+        ∙ rw (not_below {m = length rest} {n = length body} (omega more), wrong, longer) refl)
+
+  -- Damage that no turn takes for a tear isn't cut off: the file is refused.
+  pub damage_is_refused : (state after : S) (bodies : List Bytes) (bad : Bytes) (fuel : ℕ)
+      → AllFine bodies
+      → Applied state bodies after
+      → next bad ≡ damaged
+      → replay (length bodies + suc fuel) state 0 (log_of bodies ++ bad) ≡ corrupt
+  damage_is_refused state after bodies bad fuel fine applied is =
+      replay_all (suc fuel) state after 0 bodies bad fine applied ∙ rw is refl
+
+  -- ---- The disk, `append` and `replay` together
+
+  -- What `open` reads after a crash in an `append`: the state of the synced records and their length,
+  -- or that of these and the new one.
+  abbrev pub Recovers :
+      (state after last : S) (bodies : List Bytes) (body : Bytes) (fuel : ℕ) → Bytes → Type 0
+  Recovers state after last bodies body fuel bytes =
+      let left : Outcome S = replay (length bodies + suc (suc fuel)) state 0 bytes in
+      (left ≡ done after (length (log_of bodies)))
+      ⊎ ((bytes ≡ log_of bodies ++ record_of body)
+          × (left ≡ done last (length (log_of bodies) + length (record_of body))))
+
+  pub torn_recovers : (state after last : S) (bodies : List Bytes) (body bytes : Bytes) (fuel : ℕ)
+      → AllFine bodies
+      → Fine body
+      → Detects body
+      → HoldsNone body
+      → Applied state bodies after
+      → apply after body ≡ some last
+      → Torn (log_of bodies) (record_of body) bytes
+      → Recovers state after last bodies body fuel bytes
+  torn_recovers state after last bodies body bytes fuel fine fine_too detects holds_none applied
+        applies torn =
+      let synced : Bytes = log_of bodies in
+      let tail : Bytes = drop (length synced) bytes in
+      let parts : bytes ≡ synced ++ tail = torn_parts synced (record_of body) bytes torn in
+      let crashed =
+        after_a_crash state after last bodies body tail fuel fine fine_too detects holds_none
+          applied applies (torn_tears synced (record_of body) bytes torn) in
+      subst (Recovers state after last bodies body fuel) (sym parts)
+        (elim crashed [ inl it ↦ inl it | inr it ↦ inr (ap (λ more. synced ++ more) it.0, it.1) ])
+
+  -- Wherever the power is cut in an `append`, `replay` gives the records that were synced, or those
+  -- and the new one. Once `append` has returned, all of them are synced.
+  pub append_recovers :
+      (folder : ℕ) (name : Name) (state after last : S) (bodies : List Bytes) (body : Bytes)
+      (pieces : List Bytes) (fuel n : ℕ) (disk : Disk)
+      → AllFine bodies
+      → Fine body
+      → Detects body
+      → HoldsNone body
+      → Applied state bodies after
+      → apply after body ≡ some last
+      → flatten pieces ≡ record_of body
+      → Whole folder name (log_of bodies) n disk
+      → AtEveryPoint
+          (AfterCrash λ at.
+            Appending folder name (log_of bodies) (record_of body) n at
+            × Recovers state after last bodies body fuel (content (at.files n)))
+          disk
+          (append folder name n (log_of bodies) pieces)
+        × Whole folder name
+            (log_of bodies ++ record_of body)
+            n
+            (run disk (append folder name n (log_of bodies) pieces))
+  append_recovers folder name state after last bodies body pieces fuel n disk fine fine_too detects
+        holds_none applied applies whole_record it =
+      let synced : Bytes = log_of bodies in
+      let safe =
+        subst
+          (λ coming.
+            AtEveryPoint (AfterCrash (Appending folder name synced coming n)) disk
+              (append folder name n synced pieces)
+            × Whole folder name (synced ++ coming) n
+                (run disk (append folder name n synced pieces)))
+          whole_record (append_is_safe folder name synced pieces n disk it) in
+      (weaker
+          (λ at appending. (appending,
+            torn_recovers state after last bodies body (content (at.files n)) fuel fine fine_too
+              detects holds_none applied applies
+              (newest (at.files n).synced (at.files n).later appending.versions)))
+          disk (append folder name n synced pieces) safe.0,
+        safe.1)

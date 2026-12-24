@@ -102,6 +102,8 @@ const UNPARSED: &[(&str, &str)] = &[
     ("tests/errors/missing/unions.rs", "a test of an error"),
     ("tests/errors/modules/contract_words.rt", "a test of an error"),
     ("tests/errors/syntax.rt", "a test of an error"),
+    ("tests/errors/syntax_places.rt", "a test of an error"),
+    ("tests/errors/syntax_places_items.rt", "a test of an error"),
     ("tests/errors/tests/erased_control.rt", "a test of an error"),
     ("tests/errors/tests/swallowed.rt", "a test of an error"),
     ("tests/errors/tests/unread_text.rt", "a test of an error"),

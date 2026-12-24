@@ -128,7 +128,7 @@ impl<'a, T> MutSlice<'a, T> {
         ChunksExactMut { whole: WholeChunksMut { rest, size }, len, remainder }
     }
 
-    pub fn split_at_mut_checked(self, middle: usize) -> Option<(&'a mut [T], &'a mut [T])>
+    pub const fn split_at_mut_checked(self, middle: usize) -> Option<(&'a mut [T], &'a mut [T])>
         ensures {
             specs.slice.GetsOr (middle ≤ length self.old) (λ it. specs.slice.LendsHalves self middle it.0 it.1)
                 (specs.slice.IsKept self) result
@@ -140,7 +140,7 @@ impl<'a, T> MutSlice<'a, T> {
         Some(self.split_at_mut(middle))
     }
 
-    pub fn split_first_mut(self) -> Option<(&'a mut T, &'a mut [T])>
+    pub const fn split_first_mut(self) -> Option<(&'a mut T, &'a mut [T])>
         ensures {
             specs.slice.GetsOr (0 < length self.old) (λ it. specs.slice.LendsFirst self it.0 it.1)
                 (specs.slice.IsKept self) result
@@ -152,7 +152,7 @@ impl<'a, T> MutSlice<'a, T> {
         Some(patterns::split_first_mut(self))
     }
 
-    pub fn split_last_mut(self) -> Option<(&'a mut T, &'a mut [T])>
+    pub const fn split_last_mut(self) -> Option<(&'a mut T, &'a mut [T])>
         ensures {
             specs.slice.GetsOr (0 < length self.old) (λ it. specs.slice.LendsLast self it.0 it.1)
                 (specs.slice.IsKept self) result

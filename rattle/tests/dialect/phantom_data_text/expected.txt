@@ -1,0 +1,2 @@
+PhantomData
+Id { number: 7, kind: PhantomData }

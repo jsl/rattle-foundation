@@ -25,6 +25,10 @@ const EXPORTED: &str = "exported bodies";
 
 const ALL: &str = "all bodies";
 
+/// A worker reserves its tables when it is made, so a crate gets one for each this much MIR, as the code
+/// generator would use no more of them.
+const BYTES_PER_WORKER: usize = 65536;
+
 #[never_panics]
 #[unconfined]
 pub fn bodies(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
@@ -112,24 +116,40 @@ pub fn object(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
 #[unconfined]
 fn compile(arguments: &Arguments<'_>, crates: Vec<Bodies>, pool: &Pool) -> Result<Object, String> {
     let config = config::of(arguments);
-    let mut workers = config::workers(arguments, config, pool)?;
+    let mut workers = config::workers(arguments, config, pool, usize::MAX)?;
     let (name, limits) = (arguments.crate_name, arguments.limits);
     let outcome = objects::compile(name, &crates, config, limits, &mut workers, pool);
     accepted(arguments, outcome, arguments.wants_notes())
 }
 
 /// Compiles each crate of a program over those before it, for a link that takes objects. `names` has the name of
-/// each, in the same order. With `--whole-program` it compiles them as one.
+/// each, in the same order. With `--whole-program` it compiles them as one. The first `ready` crates already have
+/// their objects, so they are only the bodies that the others are compiled over.
 #[never_panics]
 #[unconfined]
 pub fn optimized(
     arguments: &Arguments<'_>,
     mut names: Vec<&str>,
     mut crates: Vec<Bodies>,
+    ready: usize,
     pool: &Pool,
 ) -> Result<Vec<Object>, String> {
     let config = config::of(arguments);
-    let mut workers = config::workers(arguments, config, pool)?;
+    let mut most = if arguments.is_whole_program { usize::MAX } else { 1 };
+    for it in crates.iter().skip(ready) {
+        if arguments.is_whole_program {
+            break;
+        }
+        let (mut count, mut size) = (0usize, 0usize);
+        for defined in it.functions() {
+            if let Some(source) = &defined.source {
+                count = count.saturating_add(1);
+                size = size.saturating_add(source.function.get().body.byte_len());
+            }
+        }
+        most = most.max(count.min(size / BYTES_PER_WORKER + 1));
+    }
+    let mut workers = config::workers(arguments, config, pool, most)?;
     let mut objects = Vec::new();
     if arguments.is_whole_program {
         let program = joined(arguments, crates)?;
@@ -145,7 +165,10 @@ pub fn optimized(
         objects.push(object);
         return Ok(objects);
     }
-    while let Some(last) = crates.pop() {
+    while crates.len() > ready {
+        let Some(last) = crates.pop() else {
+            break;
+        };
         let Some(name) = names.pop() else {
             return Err(String::from("error: a crate of this build has no name"));
         };

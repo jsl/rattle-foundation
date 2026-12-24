@@ -359,6 +359,9 @@ fn options_of(arguments: &Arguments<'_>, krate: &str) -> u64 {
     variables.dedup_by(|a, b| a.0 == b.0);
 
     let mut words = format!("{}", arguments.has_debug_assertions(krate));
+    if arguments.has_checks(krate) {
+        words.push_str("\0--checks");
+    }
     for name in &features {
         words.push_str(&format!("\0--feature {name}"));
     }

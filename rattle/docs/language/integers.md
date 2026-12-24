@@ -88,4 +88,4 @@ error: `add` has goals that its tactic doesn't prove
       -- `known.args.b` = `1`
 ```
 
-The `wrapping_` methods have no goal. A build that checks no proof ignores the goals and the contracts, so a call that breaks a `requires` still runs, as [the page on functions](functions.md) shows.
+The `wrapping_` methods have no goal. A build that checks no proof ignores the contracts, so a call that breaks a `requires` still runs, as [the page on functions](functions.md) shows. It checks each goal of an operator as the program runs, and panics where the proof would fail, as the Rust dialect does; `rattle build --unchecked` leaves that out.

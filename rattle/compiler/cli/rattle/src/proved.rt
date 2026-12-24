@@ -168,7 +168,7 @@ where
     logic l
     ensures { IfOk result λ it. Builds program it.bytes }
 {
-    let mut workers = config::workers(arguments, config, pool)?;
+    let mut workers = config::workers(arguments, config, pool, usize::MAX)?;
     let built = worded(
         arguments,
         backend::build(program, config, &mut workers, pool),

@@ -13,7 +13,7 @@ use crate::ffi::{AsOsStr, IntoOsStr, OsString, RefOsStr};
 use crate::vec::Vec;
 use crate::os::windows::env::buffers::next_size;
 use crate::os::windows::kernel32::GetTempPathW;
-use crate::os::windows::wide::from_wide_lossy;
+use crate::os::windows::wide::from_wide;
 use crate::fmt::{self, Debug, Display, Formatter};
 use crate::path::{PathBuf, split_at_first};
 use crate::string::String;
@@ -181,7 +181,7 @@ pub fn temp_dir() -> PathBuf {
         }
         if length < size {
             buffer.truncate(length);
-            return PathBuf::from(owned(from_wide_lossy(buffer.as_slice()).as_slice()));
+            return PathBuf::from(owned(from_wide(buffer.as_slice()).as_slice()));
         }
         // Too small: `length` is the size that it needs, with the zero (measured: a path of 250 characters and a buffer
         // of 100 gives 252, the path, its backslash and the zero). Rust loops without an end here and panics only if

@@ -1,0 +1,57 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `replay` on a few files, with the sum of the body as the checksum and a count of the records as the
+-- state.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from RattleDisk.Disk use Bytes
+from RattleDiskPrograms.Replay use Sum, corrupt, done, record_of, replay
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+abbrev total : Bytes → ℕ
+total [] = 0
+total (first ∷ rest) = first + total rest
+
+abbrev plain_sum : (length : ℕ) → Bytes → Sum
+plain_sum _ body = record { s0 = total body; s1 = 0; s2 = 0; s3 = 0 }
+
+abbrev count_them : ℕ → Bytes → Option ℕ
+count_them n _ = some (suc n)
+
+abbrev first : Bytes
+first = record_of count_them plain_sum 100 [ 5 ]
+
+abbrev opens : Bytes → ℕ → ℕ → Type 0
+opens bytes records kept = replay count_them plain_sum 100 5 0 0 bytes ≡ done records kept
+
+abbrev refused : Bytes → Type 0
+refused bytes = replay count_them plain_sum 100 5 0 0 bytes ≡ corrupt
+
+-- A body of 7 and 7. All of it came; its last byte didn't; a byte of its length didn't, or none.
+pub a_whole_one : opens (first ++ [ 2, 0, 0, 0, 253, 255, 255, 255, 14, 0, 0, 0, 7, 7 ]) 2 27
+a_whole_one = refl
+
+pub a_torn_body : opens (first ++ [ 2, 0, 0, 0, 253, 255, 255, 255, 14, 0, 0, 0, 7, 0 ]) 1 13
+a_torn_body = refl
+
+pub a_torn_length : opens (first ++ [ 2, 0, 0, 0, 0, 255, 255, 255, 14, 0, 0, 0, 7, 7 ]) 1 13
+a_torn_length = refl
+
+pub no_length : opens (first ++ [ 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 7, 7 ]) 1 13
+no_length = refl
+
+-- The same damage in front of another record.
+pub a_bad_body_before_more :
+    refused ([ 2, 0, 0, 0, 253, 255, 255, 255, 14, 0, 0, 0, 7, 0 ] ++ first)
+a_bad_body_before_more = refl
+
+pub a_bad_length_before_more : refused ([ 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 7, 7 ] ++ first)
+a_bad_length_before_more = refl
+
+-- So a payload that holds a whole record is refused when its own length is torn: `HoldsNone` is
+-- needed.
+pub a_record_in_the_payload : refused ([ 0, 0, 0, 0, 0, 0, 0, 0, 27, 0, 0, 0 ] ++ first)
+a_record_in_the_payload = refl

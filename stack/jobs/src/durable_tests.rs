@@ -1,5 +1,5 @@
 //! Tests for `durable`: replay across restarts, a torn last record dropped
-//! at every byte of it, refused corruption, the limits, the dead list,
+//! at every byte of it or with any of its bytes zero, refused corruption, the limits, the dead list,
 //! compaction and the lock.
 
 use crate::durable::{Durable, Error, MAX_KIND, MAX_PENDING, MAX_PAYLOAD};
@@ -197,14 +197,6 @@ fn corruption_is_refused() {
     std::fs::write(&path, &flipped).unwrap();
     assert!(matches!(open(&path), Err(Error::Corrupt)));
 
-    // A flipped byte in the last record: the record is complete but its
-    // checksum fails, which is corruption rather than a tear.
-    let mut flipped = bytes.clone();
-    let last = flipped.len() - 1;
-    flipped[last] ^= 0xFF;
-    std::fs::write(&path, &flipped).unwrap();
-    assert!(matches!(open(&path), Err(Error::Corrupt)));
-
     // A damaged length in the first record, which would otherwise look like a
     // record cut short and lose the ones after it.
     let mut longer = bytes.clone();
@@ -228,6 +220,144 @@ fn corruption_is_refused() {
         std::fs::write(&path, &case).unwrap();
         assert!(matches!(open(&path), Err(Error::Corrupt)), "{case:?}");
     }
+}
+
+/// A crash during a write can leave the last record at its full length with
+/// some bytes zero, so a last record that is damaged is taken for a torn one.
+#[test]
+fn a_damaged_last_record_is_cut_and_reported() {
+    let dir = tempdir("damaged-last");
+    let path = dir.join("queue.log");
+    let first = enqueue_record(1, 2, "a", b"1");
+    let last = enqueue_record(2, 2, "b", b"2");
+    let full = [first.clone(), last.clone()].concat();
+    std::fs::write(&path, &full).unwrap();
+    assert_eq!(open(&path).unwrap().cut_bytes(), 0);
+
+    for at in 8..last.len() {
+        let mut flipped = full.clone();
+        flipped[first.len() + at] ^= 0xFF;
+        std::fs::write(&path, &flipped).unwrap();
+        let q = open(&path).unwrap();
+        assert_eq!(q.pending(), 1, "byte {at}");
+        assert_eq!(q.cut_bytes(), last.len() as u64, "byte {at}");
+        drop(q);
+        assert_eq!(std::fs::read(&path).unwrap(), first, "byte {at}");
+        // The cut is made once.
+        assert_eq!(open(&path).unwrap().cut_bytes(), 0);
+
+        // The same damage with a record after it is refused.
+        flipped.extend_from_slice(&enqueue_record(3, 2, "c", b"3"));
+        std::fs::write(&path, &flipped).unwrap();
+        assert!(matches!(open(&path), Err(Error::Corrupt)), "byte {at}");
+        assert_eq!(std::fs::read(&path).unwrap(), flipped, "a refused file is left as it was");
+    }
+}
+
+/// Any part of the record that was on its way may be missing, its length too.
+#[test]
+fn a_last_record_with_any_bytes_zero_is_cut() {
+    let dir = tempdir("holes");
+    let path = dir.join("queue.log");
+    let first = enqueue_record(1, 2, "a", b"1");
+    let last = enqueue_record(2, 2, "kind", &[7; 300]);
+    let check = |tail: &[u8], what: &str| {
+        std::fs::write(&path, [first.as_slice(), tail].concat()).unwrap();
+        let q = open(&path).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let whole = tail == last;
+        assert_eq!(q.pending(), if whole { 2 } else { 1 }, "{what}");
+        assert_eq!(q.cut_bytes(), if whole { 0 } else { tail.len() as u64 }, "{what}");
+    };
+    // Each choice of the header's length bytes, with the rest there, gone or short.
+    for lost in 0..256u32 {
+        let mut torn = last.clone();
+        for at in (0..8).filter(|at| lost >> at & 1 == 1) {
+            torn[at] = 0;
+        }
+        check(&torn, &format!("length bytes {lost:08b}"));
+        check(&torn[..100], &format!("length bytes {lost:08b}, short"));
+        torn[200..].fill(0);
+        check(&torn, &format!("length bytes {lost:08b}, no end"));
+    }
+    for from in (0..last.len()).step_by(7) {
+        for to in (from..=last.len()).step_by(11) {
+            let mut torn = last.clone();
+            torn[from..to].fill(0);
+            check(&torn, &format!("zeros at {from}..{to}"));
+        }
+    }
+}
+
+/// A length with zeros in it is only a tear if no record comes after it.
+#[test]
+fn a_damaged_length_before_other_records_is_refused() {
+    let dir = tempdir("damaged-length");
+    let path = dir.join("queue.log");
+    let records = [enqueue_record(1, 2, "a", b"1"), enqueue_record(2, 2, "b", b"2")].concat();
+    for lost in 1..256u32 {
+        let mut bytes = records.clone();
+        for at in (0..8).filter(|at| lost >> at & 1 == 1) {
+            bytes[at] = 0;
+        }
+        if bytes == records {
+            continue;
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(matches!(open(&path), Err(Error::Corrupt)), "length bytes {lost:08b}");
+    }
+    // Longer than any record, so not one record that is torn.
+    let mut long = vec![0u8; 12 + 17 + MAX_KIND + MAX_PAYLOAD + 1];
+    *long.last_mut().unwrap() = 1;
+    std::fs::write(&path, &long).unwrap();
+    assert!(matches!(open(&path), Err(Error::Corrupt)));
+    long.remove(0);
+    std::fs::write(&path, &long).unwrap();
+    assert_eq!(open(&path).unwrap().cut_bytes(), long.len() as u64);
+}
+
+/// After a failed flush nobody knows what is on the disk, so the queue
+/// answers no call until it is opened again.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_flush_ends_the_queue() {
+    let refuses_all = |q: &mut Durable, id: u64| {
+        // What it answers without a call that could say `Ok` doesn't change.
+        let (pending, dead) = (q.pending(), q.dead());
+        assert!(matches!(q.enqueue("a", b"", 1), Err(Error::Io(_))));
+        assert!(matches!(q.done(id), Err(Error::Io(_))));
+        assert!(matches!(q.fail(id), Err(Error::Io(_))));
+        assert!(matches!(q.release(id), Err(Error::Io(_))));
+        assert!(matches!(q.forget(id), Err(Error::Io(_))));
+        assert!(matches!(q.compact(), Err(Error::Io(_))));
+        assert!(q.take().is_none(), "`take` has no error to give, so it hands out nothing");
+        assert_eq!((q.pending(), q.dead()), (pending, dead));
+    };
+    let dir = tempdir("failed-flush");
+    let null = || std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
+    // It takes a write and refuses a flush.
+    assert!(std::io::Write::write_all(&mut null(), b"1").is_ok() && null().sync_all().is_err());
+
+    let path = dir.join("append.log");
+    let mut q = open(&path).unwrap();
+    let id = q.enqueue("a", b"1", 2).unwrap();
+    q.enqueue("b", b"2", 2).unwrap();
+    q.take().unwrap();
+    q.write_to(null());
+    assert!(matches!(q.done(id), Err(Error::Io(_))));
+    refuses_all(&mut q, id);
+    drop(q);
+    assert_eq!(open(&path).unwrap().pending(), 2);
+
+    let path = dir.join("compact.log");
+    let mut q = open(&path).unwrap();
+    let id = q.enqueue("a", b"1", 2).unwrap();
+    q.enqueue("b", b"2", 2).unwrap();
+    q.take().unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.join("compact.log.compact")).unwrap();
+    assert!(matches!(q.compact(), Err(Error::Io(_))));
+    refuses_all(&mut q, id);
+    drop(q);
+    assert_eq!(open(&path).unwrap().pending(), 2);
 }
 
 #[test]
@@ -513,4 +643,111 @@ fn a_long_tail_of_zeros_is_cut_off() {
     // One byte that is not zero, however far, is damage.
     std::fs::write(&path, [record, zeros, vec![1]].concat()).unwrap();
     assert!(matches!(open(&path), Err(Error::Corrupt)));
+}
+
+/// Adds jobs with the ids 1, 2, 3 and so on, and says so after each. Every
+/// third time it also compacts the file. It ends when it is killed.
+fn enqueue_until_killed(path: &std::path::Path) {
+    let mut q = open(path).unwrap();
+    for n in 1..=MAX_PENDING as u64 {
+        assert_eq!(q.enqueue("kind", &n.to_le_bytes(), 1).unwrap(), n);
+        println!("done {n}");
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+        if n % 3 == 0 {
+            q.compact().unwrap();
+        }
+    }
+}
+
+/// The number in a line `done 7`. The harness may have put its own words
+/// before it.
+fn reported(line: &str) -> Option<u64> {
+    line.rsplit_once("done ")?.1.parse().ok()
+}
+
+#[test]
+fn a_kill_loses_no_job_that_was_added() {
+    // The child is this same test, run again with the path set. The system
+    // goes on after a kill, so this tests what each call leaves for the next,
+    // and not what a power cut leaves of the disk: see `docs/CRASH.md`.
+    if let Some(path) = std::env::var_os("JOBS_KILLED_CHILD") {
+        return enqueue_until_killed(std::path::Path::new(&path));
+    }
+    let dir = tempdir("kill");
+    for round in 0..24u64 {
+        let path = dir.join(format!("{round}.log"));
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture", "durable_tests::a_kill_loses_no_job_that_was_added"])
+            .env("JOBS_KILLED_CHILD", &path)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+        let mut done = 0u64;
+        // The kill comes after some jobs and then a little later each time,
+        // so it lands in different calls of the next one.
+        while done < 1 + round % 8 {
+            done = reported(&lines.next().unwrap().unwrap()).unwrap_or(done);
+        }
+        let wait = std::time::Instant::now();
+        while wait.elapsed() < std::time::Duration::from_micros(round * 31 % 400) {}
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // What it said before it died counts too; a last line may be cut.
+        for line in lines.map_while(Result::ok) {
+            done = reported(&line).unwrap_or(done);
+        }
+        let mut q = open(&path).unwrap();
+        let count = q.pending() as u64;
+        assert!(count == done || count == done + 1, "round {round}: {done} were added, {count} are there");
+        for n in 1..=count {
+            let job = q.take().unwrap();
+            assert_eq!((job.id, job.payload), (n, n.to_le_bytes().to_vec()), "round {round}");
+        }
+    }
+}
+
+/// A crash can tear a `done` or `failed` record as well as an enqueue, and a mark
+/// is short, so every other byte of it is within reach. Whichever of its bytes
+/// are zero, `open` reads the record whole or cuts it and reports the cut. The
+/// queue then takes a new record, and a later `open` reads that one too.
+#[test]
+fn a_last_mark_record_with_any_bytes_zero_is_cut_or_whole() {
+    let dir = tempdir("torn-mark");
+    let path = dir.join("queue.log");
+    let before = [enqueue_record(1, 3, "a", b"1"), enqueue_record(2, 3, "b", b"2")].concat();
+    for tag in [2u8, 3] {
+        let last = mark_record(tag, 1);
+        let nonzero: Vec<usize> = (0..last.len()).filter(|&at| last[at] != 0).collect();
+        let n = nonzero.len();
+        let mut tried = 0;
+        for mask in 0u32..(1 << n) {
+            let zeroed = mask.count_ones() as usize;
+            // The choices that zero at most two of its bytes, or all but two.
+            if zeroed > 2 && n - zeroed > 2 {
+                continue;
+            }
+            tried += 1;
+            let mut torn = last.clone();
+            for (k, &at) in nonzero.iter().enumerate() {
+                if mask >> k & 1 == 1 {
+                    torn[at] = 0;
+                }
+            }
+            let what = format!("tag {tag}, zeroed {mask:b} of {n}");
+            std::fs::write(&path, [before.as_slice(), &torn].concat()).unwrap();
+            let mut q = open(&path).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let whole = mask == 0;
+            // `done` takes job 1 away. `failed` leaves it pending, with one failure of three.
+            let pending = if whole && tag == 2 { 1 } else { 2 };
+            assert_eq!(q.pending(), pending, "{what}");
+            assert_eq!(q.cut_bytes(), if whole { 0 } else { torn.len() as u64 }, "{what}");
+            q.enqueue("c", b"3", 1).unwrap();
+            drop(q);
+            let q = open(&path).unwrap_or_else(|e| panic!("{what}, after a new record: {e}"));
+            assert_eq!(q.pending(), pending + 1, "{what}, after a new record");
+            assert_eq!(q.cut_bytes(), 0, "{what}, after a new record");
+        }
+        assert!(tried > 100, "only {tried} choices");
+    }
 }

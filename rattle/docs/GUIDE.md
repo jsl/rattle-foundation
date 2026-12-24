@@ -8,13 +8,15 @@ The main difference is that Rattle asks for a proof wherever the type system can
 
 `cargo-rattle new` and `cargo-rattle init` make a package that `cargo-rattle build`, `run`, `check`, `fmt` and `prove` work on. These are the places where a Rust programmer is surprised in the first hour:
 
+To see how much of your own Rust project builds with Rattle before you port anything by hand, run `cargo rattle try` in its folder. It tries the project's `.rs` files in the Rust dialect on a copy, changes nothing in your project, and says how many functions the compiler made code for, what stops the others (grouped by cause, with a place of each), and which function is worth proving first. Macros and crates from other crates are a wall that it names plainly. The numbers say that the compiler made code for a function, not that it behaves as it does in rustc, and nothing is proved.
+
 | In Rust | In Rattle |
 |---|---|
 | `Cargo.toml` | `Rattle.json`. `cargo-rattle init` in a Cargo package adds one around your files, named after the folder. It does not read `Cargo.toml`, so the edition and the dependencies are not taken over. |
 | A crate from crates.io | None can be used yet. Packages written in Rattle can: `cargo-rattle search NAME --index https://maraca.dev/rattle-index/` looks through those of [maraca](https://maraca.dev), a registry that other people run, and `cargo-rattle add NAME` with the same `--index` takes one. For a package in a folder there is `cargo-rattle add --path DIR`. |
 | `cargo test` | `cargo-rattle test` runs only the tests of a Bazel module. In a package from `new`, `prove` proves your `#[test]` functions like all others, and nothing runs them. Call your examples from `main`, and use `run`. |
-| Overflow and a bad index panic in a debug build | Only in the Rust dialect (`#![dialect(Rust)]` at the top of the file, or a `.rs` file). In plain Rattle, which `new` writes, a build with no proof lets a sum wrap around and reads memory past the end of a vector. `prove` asks you to show that neither can happen. |
-| A panic prints `thread 'main' panicked at file:line` and exits with 101 | The program ends with `SIGILL`. In the Rust dialect the message has the file, line and column. In plain Rattle the library's panics print their text only, and `panic!` prints nothing. |
+| Overflow and a bad index panic in a debug build | They do in every build with no proof, also with `--release`. `--unchecked` leaves the checks out, and then a sum wraps around and an index past the end reads other memory. In plain Rattle, which `new` writes, `prove` asks you to show that neither can happen, and the program that it makes has no such check. In the Rust dialect (`#![dialect(Rust)]` at the top of the file, or a `.rs` file) a proved program keeps them and may still panic. |
+| A panic prints `thread 'main' panicked at file:line` and exits with 101 | The program ends with `SIGILL`. A build with no proof, and the Rust dialect, print the message with the file, line and column. In a proved program in plain Rattle the library's panics print their text only, and `panic!` prints nothing. |
 | `==`, `&&`, `||`, `!`, `==>` in a contract | A contract is written in AnTT: `a ≡ b`, `×` for "and", `⊎` for "or", `¬` for "not", `→` for "implies". |
 
 `v[i]` in a contract is `get_elem? v.now i ≡ Some x`, after `ghost { from native.List use get_elem? };` at the top of the file. `length v.now` is its length. For example, a binary search that promises that a position it returns holds the target:
@@ -55,7 +57,7 @@ The crate's name is defined in its Bazel file, and its root is `src/main.rt` or 
 Building a crate also verifies it, including its [`#[test]` functions](../tests/runner/README.md), and the build fails unless every proof checks, apart from any modules that its Bazel file lists as unproved. A passing build prints nothing about its proofs except for any axioms, and `o3 = True` in a binary's rule gives you an optimized executable. A build verifies the whole crate again after each edit, so we have a few ways to iterate faster.
 
 - **Incremental checking**: `bazel run //PACKAGE:NAME.dev` only rechecks what changed, and adding `-- --only PREFIX` narrows it to specific functions. You still need a normal build to verify the whole program.
-- **Skipping proofs**: `proved = False` in a rule skips its proofs and its dependencies' proofs, and a verified crate can't depend on it. `rattle build --unproved` also skips proofs, works without Bazel, and supports `--incremental` and `--watch`. Both compile `n as u8` to keep the low 8 bits of `n`, as Rust does, where a proved build has you prove that `n` fits. Rattle makes no guarantees for these builds, even for safe code.
+- **Skipping proofs**: `proved = False` in a rule skips its proofs and its dependencies' proofs, and a verified crate can't depend on it. `rattle build --unproved` also skips proofs, works without Bazel, and supports `--incremental` and `--watch`. Both compile `n as u8` to keep the low 8 bits of `n`, as Rust does, where a proved build has you prove that `n` fits. `rattle build --unproved` also checks each index, sum, division and shift as the program runs, and panics with the file and line where Rust's debug build would; `--unchecked` leaves that out. A Bazel rule with `proved = False` doesn't check them. Rattle makes no guarantees for these builds, even for safe code.
 
 ## Starting without proofs
 
@@ -187,6 +189,8 @@ max = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_
 - **The proof**: `elim` is like `match`, with one arm for each branch of the `if`. Each arm calls `grind_qf`, a tactic that searches for a proof using equalities and arithmetic.
 - **Boilerplate**: Proof files like this one start with the same first two lines, and each proof passes along `{𝓁}`. The name after `mod` is `proofs` in `Lib.antt`, and usually the file's own name elsewhere. The `a` in `Rattle.a.crate.needs` is the crate's name.
 
+When `cargo rattle prove` refuses a goal and the tactic printed numbers that break it, it says them in your own names under the place of the function, as in `a = 2147483648, b = 2147483648` for the sum in `midpoint`. The numbers are a hint that the code is wrong there, or that an invariant or a `requires` is missing. `prove` does not run your code by itself. With `--run-values` it runs the function on the numbers, where it can, and says what came back: `I ran distance(0, 1), and it panics`. [The README of cargo-rattle](../../stack/cargo-rattle/README.md) has the details.
+
 You can write `?` for any part of a proof that you haven't finished, and the build will print what it needs there. You can also set [a default tactic](../compiler/proving/derivation/README.md#answers) in `proofs/Lib.antt`, which tries every goal that you haven't proven yourself.
 
 ```antt
@@ -221,7 +225,7 @@ Every crate that depends on this one has to list the same axioms. Verifying a pr
 
 ### Operators need proofs
 
-Rattle doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation.
+In plain Rattle, a proved program doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation. A build that skips the proofs with `rattle build --unproved` or `cargo rattle build` checks them as the program runs.
 
 | You write | You prove |
 |---|---|
@@ -258,7 +262,7 @@ To add a destructor, implement `fn drop(&mut self) { .. }`. The compiler drops e
 
 ### Panics abort
 
-There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only do so in crates that use the Rust dialect. A stack overflow silently kills the process with `SIGTRAP`.
+There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only do so in crates that use the Rust dialect. A stack overflow silently kills the process with `SIGTRAP`. A build that proves nothing, such as `cargo rattle run`, prints them all, in plain Rattle too, with the file and line; a proved build has no check to fail, as its proofs show.
 
 ### Monomorphization is optional
 

@@ -111,6 +111,15 @@ class Link(ForeignBase):
         self.assertNotIn("--image`", err)  # the compiler's refusal is not shown: it was answered
         self.assertNotIn("error", err)
 
+    def test_the_longer_way_checks_at_run_time_as_build_does(self):
+        folder = self.libc_program()
+        self.build(folder)
+        for step in ("interface", "bodies"):
+            (command,) = self.fake.commands(step)
+            with self.subTest(step):
+                self.assertEqual(command[command.index("--checks") + 1], "hello")
+                self.assertEqual(command[command.index("--lossy-casts") + 1], "hello")
+
     def test_the_c_compiler_gets_only_the_imports_and_libc(self):
         folder = self.libc_program()
         self.build(folder)

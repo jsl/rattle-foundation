@@ -282,7 +282,7 @@ pub(super) fn angle_comma(parser: &mut Parser<'_>)
         return;
     }
     if !parser.at_byte(b'>') {
-        parser.fail(Error::Expected(Gt));
+        parser.fail(Error::ExpectedEither(Comma, Gt));
     }
 }
 

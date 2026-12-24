@@ -12,7 +12,14 @@ use http::router::Router;
 use server::{serve, Call, Handler};
 use std::io::{Cursor, Read, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// How long a peer that holds a caller up does so when nobody tells it to stop, and the most that a caller with
+/// a deadline of half a second or less may take. A busy machine can stall any thread for hundreds of
+/// milliseconds, so the bound is many times the deadline and far below the hold.
+const HOLD: Duration = Duration::from_secs(10);
+const WELL_UNDER: Duration = Duration::from_secs(5);
 
 fn url(text: &str) -> Url {
     Url::parse(text).unwrap_or_else(|e| panic!("{text:?} gave {e:?}"))
@@ -496,6 +503,14 @@ fn bind() -> (TcpListener, SocketAddr) {
     (listener, address)
 }
 
+/// An address where nobody listens and that nobody else is given while the second part lives: it is the local port of
+/// an open connection. A port read from a listener that was then dropped is free for the next test that binds port 0.
+fn closed_address() -> (SocketAddr, (TcpListener, std::net::TcpStream)) {
+    let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = std::net::TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+    (held.local_addr().unwrap(), (quiet, held))
+}
+
 #[test]
 fn the_client_talks_to_the_stack_server() {
     let (listener, address) = bind();
@@ -648,9 +663,8 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 
 #[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
-    // Nothing listens: bind, note the port, close.
-    let (listener, address) = bind();
-    drop(listener);
+    // Nothing listens, and nobody else is given the port while this test runs.
+    let (address, _closed) = closed_address();
     assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
     // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
     assert!(Request::new("GET", "https://h/").is_ok());
@@ -661,24 +675,26 @@ fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
     assert!(matches!(send(&get(&format!("http://{address}/")), &endless), Err(Error::BadRequest(_))));
 
     let quick = Options { timeout: Duration::from_millis(300), ..options() };
-    // Accepts and says nothing.
+    // Accepts and says nothing until the caller has given up.
     let (listener, address) = bind();
+    let (gave_up, wait) = channel::<()>();
     let silent = std::thread::spawn(move || {
         let held = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        let _ = wait.recv_timeout(HOLD);
         drop(held);
     });
     let started = Instant::now();
     assert_eq!(send(&get(&format!("http://{address}/")), &quick), Err(Error::Timeout));
-    assert!(started.elapsed() < Duration::from_millis(1200), "{:?}", started.elapsed());
+    assert!(started.elapsed() < WELL_UNDER, "{:?}", started.elapsed());
+    drop(gave_up);
     silent.join().unwrap();
 
-    // Sends a byte every 40 ms, a head that never ends (for 4 s): the one
+    // Sends a byte every 40 ms, a head that never ends (for 10 s): the one
     // deadline still stops the caller.
     let (listener, address) = bind();
     let trickle = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        for byte in b"HTTP/1.1 200 OK\r\nX: ".iter().chain(&[b'a'; 100]) {
+        for byte in b"HTTP/1.1 200 OK\r\nX: ".iter().chain(&[b'a'; 250]) {
             if stream.write_all(&[*byte]).is_err() {
                 break;
             }
@@ -687,7 +703,7 @@ fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
     });
     let started = Instant::now();
     assert_eq!(send(&get(&format!("http://{address}/")), &quick), Err(Error::Timeout));
-    assert!(started.elapsed() < Duration::from_millis(1200), "{:?}", started.elapsed());
+    assert!(started.elapsed() < WELL_UNDER, "{:?}", started.elapsed());
     trickle.join().unwrap();
 
     // The same with a body that trickles in after a good head.
@@ -728,15 +744,15 @@ fn a_write_is_given_at_most_a_slice_so_the_deadline_is_checked_between_slices() 
 #[test]
 fn a_peer_that_reads_slowly_cannot_hold_a_request_past_the_deadline() {
     // A body far bigger than the socket buffers, and a peer that takes
-    // 64 KiB every 50 ms and gives up after 3 s. Each `write` makes some
-    // progress, so a timeout that is set once never fires.
+    // 64 KiB every 50 ms until the caller has given up. Each `write` makes
+    // some progress, so a timeout that is set once never fires.
     let (listener, address) = bind();
+    let (gave_up, wait) = channel::<()>();
     let peer = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let started = Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
-        while started.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(50));
+        while started.elapsed() < HOLD && wait.recv_timeout(Duration::from_millis(50)) == Err(RecvTimeoutError::Timeout) {
             if stream.read(&mut buf).unwrap_or(0) == 0 {
                 break;
             }
@@ -746,20 +762,23 @@ fn a_peer_that_reads_slowly_cannot_hold_a_request_past_the_deadline() {
     let quick = Options { timeout: Duration::from_millis(500), ..options() };
     let started = Instant::now();
     assert_eq!(send(&request, &quick), Err(Error::Timeout));
-    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+    assert!(started.elapsed() < WELL_UNDER, "{:?}", started.elapsed());
+    drop(gave_up);
     peer.join().unwrap();
 }
 
 #[test]
 fn looking_up_a_host_has_the_deadline_too() {
-    // A lookup that takes 1.5 s, against a deadline in 200 ms.
+    // A lookup that ends only after the caller, against a deadline in 200 ms.
+    let (gave_up, wait) = channel::<()>();
     let started = Instant::now();
-    let slow = resolve(started + Duration::from_millis(200), || {
-        std::thread::sleep(Duration::from_millis(1500));
+    let slow = resolve(started + Duration::from_millis(200), move || {
+        let _ = wait.recv_timeout(HOLD);
         Ok(Vec::new())
     });
     assert_eq!(slow, Err(Error::Timeout));
-    assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
+    assert!(started.elapsed() < WELL_UNDER, "{:?}", started.elapsed());
+    drop(gave_up);
     // A quick one is found, and its failure is told as a failure to connect.
     let address: SocketAddr = "127.0.0.1:80".parse().unwrap();
     assert_eq!(resolve(Instant::now() + Duration::from_secs(30), move || Ok(vec![address])), Ok(vec![address]));

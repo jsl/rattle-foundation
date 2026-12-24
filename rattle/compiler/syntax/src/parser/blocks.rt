@@ -140,7 +140,11 @@ pub(super) fn expression_end(parser: &mut Parser<'_>, separator: TokenKind)
     ensures { Parses (expression_end separator) parser.old parser.new }
 {
     if !parser.at(separator) && !parser.at_list_end(CloseBrace) {
-        parser.fail(Error::Expected(separator));
+        if matches!(separator, Comma) {
+            parser.fail(Error::ExpectedEither(Comma, CloseBrace));
+        } else {
+            parser.fail(Error::Expected(separator));
+        }
     }
 }
 

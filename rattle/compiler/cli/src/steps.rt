@@ -471,6 +471,7 @@ fn load(
     session.set_features(arguments.features_of(arguments.crate_name));
     session.set_debug_assertions(arguments.has_debug_assertions(arguments.crate_name));
     session.set_lossy_casts(arguments.has_lossy_casts(arguments.crate_name));
+    session.set_checks(arguments.has_checks(arguments.crate_name));
     session.set_edition(arguments.edition_of(arguments.crate_name));
     session.set_variables(arguments.variables_of(arguments.crate_name));
     session.set_windows(arguments.is_windows);

@@ -100,12 +100,16 @@ pub fn strip_verbatim(units: &[u16]) -> Vec<u16> {
 }
 
 /// A full name (`GetFullPathNameW`'s answer, no zero) as a verbatim name with its zero: `C:\x` is `\\?\C:\x`,
-/// `\\server\share\x` is `\\?\UNC\server\share\x`.
+/// `\\server\share\x` is `\\?\UNC\server\share\x`. A name that has a prefix already (`\\?\C:\x`, which is what a
+/// relative name becomes in a working directory that was set with one, or `\\.\name`) stays as it is.
 pub fn verbatim_of(full: &[u16]) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::with_capacity(full.len() + 9);
-    let unc = full.len() >= 2 && full[0] == BACKSLASH && full[1] == BACKSLASH;
+    let two = full.len() >= 2 && full[0] == BACKSLASH && full[1] == BACKSLASH;
+    let has_prefix = two && full.len() >= 4 && (full[2] == QUESTION || full[2] == DOT) && full[3] == BACKSLASH;
     let mut at = 0;
-    if unc {
+    if has_prefix {
+        // Nothing goes in front.
+    } else if two {
         for unit in [BACKSLASH, BACKSLASH, QUESTION, BACKSLASH, 0x55, 0x4E, 0x43, BACKSLASH] {
             out.push(unit);
         }

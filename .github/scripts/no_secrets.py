@@ -115,7 +115,12 @@ def scan_patch(patch):
         elif raw.startswith("new file mode"):
             new = True
         elif raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else None
+            # git quotes a name with unusual characters ("b/cl\\303\\251.pem") and ends one that has a space with a tab.
+            # The escapes are left as they are: the rules read only the ASCII parts of a name, and they are safe to print.
+            name = raw[4:].rstrip("\t")
+            if name.startswith('"'):
+                name = name[1:-1]
+            path = name[2:] if name.startswith("b/") else None
             if path and new and (why := file_find(path)):
                 out.append((commit, path, 0, why))
         elif raw.startswith("@@") and path:

@@ -1,0 +1,443 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The file of `stack/jobs/src/durable.rs` as bytes, as a transcript: `append`, the cut that `open`
+-- makes, and `compact`. What `replay` makes of the bytes is in `Replay`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleDisk.Disk use
+    Action, AfterCrash, AtEveryPoint, Bytes, Crash, Disk, File, Folder, Kept, Name, Names, SomeOf,
+    Survives, act, changed, content, created, overwrite, resize, run, same, settled, sync_file,
+    truncate, write
+from RattleDisk.Lemmas use one_after_another, run_both, settled_survives
+from RattleDisk.Replace use
+    Holds, OldOrNew, file_there, overwrite_at_the_end, replace, replace_is_durable,
+    replace_is_old_or_new, writes
+from native.Decide use dec_lt
+from native.List use
+    drop, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-eq_default, get_or-take,
+    length, length-append, length-take_of_le, replicate, take, take-append-drop
+from native.Nat use le_refl
+from std.Bool use false
+from std.List use List, [], append-nil, append_assoc, flatten, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The synced bytes, whole, and then a part of the ones that were on their way: no longer than they
+-- are, and each byte is theirs or zero.
+pub record Torn (synced coming bytes : Bytes) : Type 0 where
+  pub no_shorter : length synced ≤ length bytes
+  pub no_longer : length bytes ≤ length (synced ++ coming)
+  pub each : (i : ℕ)
+      → i < length bytes
+      → (get_or bytes i 0 ≡ get_or (synced ++ coming) i 0)
+        ⊎ ((length synced ≤ i) × (get_or bytes i 0 ≡ 0))
+
+abbrev pub EachVersion : (Bytes → Type 0) → Bytes → List Bytes → Type 0
+EachVersion P synced [] = P synced
+EachVersion P synced (version ∷ older) = P version × EachVersion P synced older
+
+one_of : {P Q R : Bytes → Type 0} (synced : Bytes) (later : List Bytes)
+    → ((version : Bytes) → P version → Q version → R version)
+    → EachVersion P synced later
+    → SomeOf Q synced later
+    → (version : Bytes) × P version × Q version × R version
+one_of synced [] both each some_ = (synced, each, some_, both synced each some_)
+one_of synced (version ∷ older) both each (inl it) = (version, each.0, it, both version each.0 it)
+one_of synced (version ∷ older) both each (inr it) = one_of synced older both each.1 it
+
+-- ---- Bytes
+
+torn_survives : {synced coming left : Bytes} (file : File)
+    → EachVersion (Torn synced coming) file.synced file.later
+    → Survives file left
+    → Torn synced coming left
+torn_survives {synced} {coming} {left} file all it = record {
+  no_shorter =
+      (one_of {R = λ _. length synced ≤ length left} file.synced file.later
+        (λ version torn le. omega (torn.no_shorter, le)) all it.no_shorter).3;
+  no_longer =
+      (one_of {R = λ _. length left ≤ length (synced ++ coming)} file.synced file.later
+        (λ version torn le. omega (torn.no_longer, le)) all it.no_longer).3;
+  each = λ i lt.
+      (one_of
+        {R = λ _.
+          (get_or left i 0 ≡ get_or (synced ++ coming) i 0)
+          ⊎ ((length synced ≤ i) × (get_or left i 0 ≡ 0))}
+        file.synced file.later (λ version torn e. from version torn i e) all (it.bytes i lt)).3;
+}
+  where
+    not_lt : {m n : ℕ} → ¬ (m < n) → n ≤ m
+    not_lt it = omega it
+
+    from : (version : Bytes)
+        → Torn synced coming version
+        → (i : ℕ) → get_or left i 0 ≡ get_or version i 0
+        → (get_or left i 0 ≡ get_or (synced ++ coming) i 0)
+          ⊎ ((length synced ≤ i) × (get_or left i 0 ≡ 0))
+    from version torn i e = elim (dec_lt i (length version)) [
+      | no past ↦
+          let end_ : length version ≤ i = not_lt past in
+          inr (omega (torn.no_shorter, end_), e ∙ get_or-eq_default version 0 end_)
+      | yes within ↦ elim (torn.each i within) [
+        | inl same ↦ inl (e ∙ same)
+        | inr (after, zeros) ↦ inr (after, e ∙ zeros)
+      ]
+    ]
+
+pub nothing_came : (synced coming : Bytes) → Torn synced coming synced
+nothing_came synced coming = record {
+  no_shorter = le_refl _;
+  no_longer = rw (length-append synced coming) omega;
+  each = λ i lt. inl (sym (get_or-append synced coming 0 i lt));
+}
+
+pub some_came : (synced first rest : Bytes) → Torn synced (first ++ rest) (synced ++ first)
+some_came synced first rest = record {
+  no_shorter = rw (length-append synced first) omega;
+  no_longer =
+      rw
+        (length-append synced first, length-append synced (first ++ rest), length-append first rest)
+        omega;
+  each = λ i lt. inl (sym (
+        ap (λ all. get_or all i 0) (sym (append_assoc synced first rest))
+        ∙ get_or-append (synced ++ first) rest 0 i lt));
+}
+
+pub synced_is_first :
+    (synced coming bytes : Bytes) → Torn synced coming bytes → take (length synced) bytes ≡ synced
+synced_is_first synced coming bytes torn =
+    ext_get_or 0 _ synced (length-take_of_le (length synced) bytes torn.no_shorter) λ i lt.
+      same i (subst (λ n. i < n) (length-take_of_le (length synced) bytes torn.no_shorter) lt)
+  where
+    same : (i : ℕ) → i < length synced → get_or (take (length synced) bytes) i 0 ≡ get_or synced i 0
+    same i lt =
+        get_or-take (length synced) bytes i 0 lt
+        ∙ elim (torn.each i (omega (torn.no_shorter, lt))) [
+          | inl it ↦ it ∙ get_or-append synced coming 0 i lt
+          | inr (after, _) ↦ absurd (omega (after, lt))
+        ]
+
+-- To cut it to the length of the synced part gives that part back.
+pub cut_gives_the_synced :
+    (synced coming bytes : Bytes) → Torn synced coming bytes → resize bytes (length synced) ≡ synced
+unfolding replicate
+cut_gives_the_synced synced coming bytes torn =
+    ap (λ n. take (length synced) bytes ++ replicate {A = ℕ} n 0) (no_gap torn.no_shorter)
+    ∙ append-nil _
+    ∙ synced_is_first synced coming bytes torn
+  where
+    no_gap : length synced ≤ length bytes → length synced - length bytes ≡ 0
+    no_gap le = omega
+
+pub newest : {P : Bytes → Type 0} (first : Bytes) (later : List Bytes)
+    → EachVersion P first later
+    → P (content (record { synced = first; later = later }))
+newest first [] each = each
+newest first (_ ∷ _) each = each.0
+
+-- The synced part, and behind it a part of what was coming: no longer, and each byte its own or zero.
+pub torn_parts : (synced coming bytes : Bytes)
+    → Torn synced coming bytes
+    → bytes ≡ synced ++ drop (length synced) bytes
+torn_parts synced coming bytes torn =
+    sym (take-append-drop (length synced) bytes)
+    ∙ ap (λ first. first ++ drop (length synced) bytes) (synced_is_first synced coming bytes torn)
+
+pub torn_tears : (synced coming bytes : Bytes)
+    → Torn synced coming bytes
+    → (length (drop (length synced) bytes) ≤ length coming)
+      × ((i : ℕ)
+          → i < length (drop (length synced) bytes)
+          → (get_or (drop (length synced) bytes) i 0 ≡ get_or coming i 0)
+            ⊎ (get_or (drop (length synced) bytes) i 0 ≡ 0))
+torn_tears synced coming bytes torn = (shorter, each)
+  where
+    size : length bytes ≡ length synced + length (drop (length synced) bytes)
+    size =
+        ap length (torn_parts synced coming bytes torn)
+        ∙ length-append synced (drop (length synced) bytes)
+
+    shorter : length (drop (length synced) bytes) ≤ length coming
+    shorter = omega (size, torn.no_longer, length-append synced coming)
+
+    behind :
+        (more : Bytes) (i : ℕ) → get_or (synced ++ more) (length synced + i) 0 ≡ get_or more i 0
+    behind more i =
+        let same_place : length synced + i - length synced ≡ i = omega in
+        get_or-append_right synced more 0 (length synced + i) omega
+        ∙ ap (λ m. get_or more m 0) same_place
+
+    each : (i : ℕ)
+        → i < length (drop (length synced) bytes)
+        → (get_or (drop (length synced) bytes) i 0 ≡ get_or coming i 0)
+          ⊎ (get_or (drop (length synced) bytes) i 0 ≡ 0)
+    each i lt =
+        let here : get_or bytes (length synced + i) 0 ≡ get_or (drop (length synced) bytes) i 0 =
+          ap (λ all. get_or all (length synced + i) 0) (torn_parts synced coming bytes torn)
+          ∙ behind (drop (length synced) bytes) i in
+        elim (torn.each (length synced + i) (omega (size, lt))) [
+          | inl it ↦ inl (sym here ∙ it ∙ behind coming i)
+          | inr (_, zeros) ↦ inr (sym here ∙ zeros)
+        ]
+
+at_the_end_of : (old piece : Bytes) → overwrite old (length old) piece ≡ old ++ piece
+at_the_end_of = overwrite_at_the_end [ 1 ] [ 2 ] refl refl 0
+
+-- ---- The disk
+
+mod _ (folder : ℕ) (name : Name) where
+  -- The name is this file's and stays so. Its synced part is whole in whatever a crash leaves.
+  pub record Appending (synced coming : Bytes) (n : ℕ) (disk : Disk) : Type 0 where
+    pub stays : (left : Names)
+        → Kept (disk.folders folder).synced (disk.folders folder).later left
+        → left name ≡ some n
+    pub versions : EachVersion (Torn synced coming) (disk.files n).synced (disk.files n).later
+
+  -- All of it is synced.
+  pub record Whole (bytes : Bytes) (n : ℕ) (disk : Disk) : Type 0 where
+    pub stays : (left : Names)
+        → Kept (disk.folders folder).synced (disk.folders folder).later left
+        → left name ≡ some n
+    pub is : disk.files n ≡ settled bytes
+
+  pub whole_is_appending : (bytes coming : Bytes) (n : ℕ) (disk : Disk)
+      → Whole bytes n disk
+      → Appending bytes coming n disk
+  whole_is_appending bytes coming n disk it = record {
+    stays = it.stays;
+    versions =
+        subst (λ (file : File). EachVersion (Torn bytes coming) file.synced file.later) (sym it.is)
+          (nothing_came bytes coming);
+  }
+
+  stays_after : (n : ℕ) (disk after : Disk)
+      → ((left : Names)
+          → Kept (disk.folders folder).synced (disk.folders folder).later left
+          → left name ≡ some n)
+      → Crash disk after
+      → (left : Names) → Kept (after.folders folder).synced (after.folders folder).later left
+      → left name ≡ some n
+  stays_after n disk after stays crash left kept =
+      let same : left ≡ crash.names folder =
+        subst (λ (it : Folder). Kept it.synced it.later left) (crash.folders folder) kept in
+      ap (λ names. names name) same ∙ stays _ (crash.kept folder)
+
+  -- After a crash: the synced part, and some of what was coming. This holds again after the next one,
+  -- so also for a crash while the file is being opened.
+  pub appending_after_a_crash : (synced coming : Bytes) (n : ℕ) (disk : Disk)
+      → Appending synced coming n disk
+      → AfterCrash (Appending synced coming n) disk
+  appending_after_a_crash synced coming n disk it after crash = record {
+    stays = stays_after n disk after it.stays crash;
+    versions =
+        subst (λ (file : File). EachVersion (Torn synced coming) file.synced file.later)
+          (sym (crash.files n)) (torn_survives (disk.files n) it.versions (crash.survives n));
+  }
+
+  pub whole_after_a_crash :
+      (bytes : Bytes) (n : ℕ) (disk : Disk) → Whole bytes n disk → AfterCrash (Whole bytes n) disk
+  whole_after_a_crash bytes n disk it after crash = record {
+    stays = stays_after n disk after it.stays crash;
+    is =
+        crash.files n
+        ∙ ap settled (
+            settled_survives
+              (subst (λ file. Survives file (crash.left_of n)) it.is (crash.survives n)));
+  }
+
+  -- ---- `append`
+
+  abbrev pub append : (n : ℕ) (synced : Bytes) (pieces : List Bytes) → List Action
+  append n synced pieces = writes n (length synced) pieces ++ [ sync_file n ]
+
+  Bytes_so_far : (synced so_far coming : Bytes) (n : ℕ) (disk : Disk) → Type 0
+  Bytes_so_far synced so_far coming n disk =
+      Appending synced coming n disk × (content (disk.files n) ≡ synced ++ so_far)
+
+  after_one_write : (synced so_far piece rest : Bytes) (at n : ℕ) (disk : Disk)
+      → at ≡ length (synced ++ so_far)
+      → Appending synced (so_far ++ (piece ++ rest)) n disk
+      → content (disk.files n) ≡ synced ++ so_far
+      → Appending synced (so_far ++ (piece ++ rest)) n (act disk (write n at piece))
+        × (content ((act disk (write n at piece)).files n) ≡ synced ++ (so_far ++ piece))
+  after_one_write synced so_far piece rest at n disk e it has =
+      let new : overwrite (content (disk.files n)) at piece ≡ synced ++ (so_far ++ piece) =
+        ap (λ old. overwrite old at piece) has
+        ∙ ap (λ m. overwrite (synced ++ so_far) m piece) e
+        ∙ at_the_end_of (synced ++ so_far) piece
+        ∙ append_assoc synced so_far piece in
+      let there =
+        file_there disk n (changed (disk.files n) (overwrite (content (disk.files n)) at piece)) in
+      (record {
+        stays = it.stays;
+        versions =
+            subst
+              (λ (file : File).
+                EachVersion (Torn synced (so_far ++ (piece ++ rest))) file.synced file.later)
+              (sym there)
+              (subst (Torn synced (so_far ++ (piece ++ rest))) (sym new) (
+                  subst (λ all. Torn synced all (synced ++ (so_far ++ piece)))
+                    (append_assoc so_far piece rest) (some_came synced (so_far ++ piece) rest)),
+                it.versions);
+      },
+        ap content there ∙ new)
+
+  all_appends : (synced so_far : Bytes) (pieces : List Bytes) (at n : ℕ) (disk : Disk)
+      → at ≡ length (synced ++ so_far)
+      → Appending synced (so_far ++ flatten pieces) n disk
+      → content (disk.files n) ≡ synced ++ so_far
+      → AtEveryPoint (Appending synced (so_far ++ flatten pieces) n) disk (writes n at pieces)
+        × (content ((run disk (writes n at pieces)).files n) ≡ synced ++ (so_far ++ flatten pieces))
+  unfolding flatten
+  all_appends synced so_far [] at n disk e it has =
+      (it, has ∙ ap (λ all. synced ++ all) (sym (append-nil so_far)))
+  all_appends synced so_far (piece ∷ rest) at n disk e it has =
+      let one = after_one_write synced so_far piece (flatten rest) at n disk e it has in
+      let next : Disk = act disk (write n at piece) in
+      let same = append_assoc so_far piece (flatten rest) in
+      let more =
+        all_appends synced (so_far ++ piece) rest (at + length piece) n next
+          (ap (λ m. m + length piece) e
+            ∙ sym (length-append (synced ++ so_far) piece)
+            ∙ ap length (append_assoc synced so_far piece))
+          (subst (λ all. Appending synced all n next) (sym same) one.0) one.1 in
+      ((it,
+          subst
+            (λ all. AtEveryPoint (Appending synced all n) next (writes n (at + length piece) rest))
+            same more.0),
+        more.1 ∙ ap (λ all. synced ++ all) same)
+
+  every_crash : (synced coming : Bytes) (n : ℕ) (disk : Disk) (actions : List Action)
+      → AtEveryPoint (Appending synced coming n) disk actions
+      → AtEveryPoint (AfterCrash (Appending synced coming n)) disk actions
+  every_crash synced coming n disk [] it = appending_after_a_crash synced coming n disk it
+  every_crash synced coming n disk (action ∷ rest) it =
+      (appending_after_a_crash synced coming n disk it.0,
+        every_crash synced coming n (act disk action) rest it.1)
+
+  flushed : (bytes : Bytes) (n : ℕ) (disk : Disk)
+      → ((left : Names)
+          → Kept (disk.folders folder).synced (disk.folders folder).later left
+          → left name ≡ some n)
+      → content (disk.files n) ≡ bytes
+      → Whole bytes n (act disk (sync_file n))
+  flushed bytes n disk stays has = record {
+    stays = stays;
+    is = file_there disk n (settled (content (disk.files n))) ∙ ap settled has;
+  }
+
+  at_the_end : (P : Disk → Type 0) (disk : Disk) (actions : List Action)
+      → AtEveryPoint P disk actions
+      → P (run disk actions)
+  at_the_end P disk [] it = it
+  at_the_end P disk (action ∷ rest) it = at_the_end P (act disk action) rest it.1
+
+  -- Wherever the power is cut in an `append`, the synced bytes are whole, and behind them is some of
+  -- the record. Once it has returned, all of it is synced.
+  pub append_is_safe : (synced : Bytes) (pieces : List Bytes) (n : ℕ) (disk : Disk)
+      → Whole synced n disk
+      → AtEveryPoint
+          (AfterCrash (Appending synced (flatten pieces) n))
+          disk
+          (append n synced pieces)
+        × Whole (synced ++ flatten pieces) n (run disk (append n synced pieces))
+  append_is_safe synced pieces n disk it =
+      let coming : Bytes = flatten pieces in
+      let start : Appending synced coming n disk = whole_is_appending synced coming n disk it in
+      let all =
+        all_appends synced [] pieces (length synced) n disk (ap length (sym (append-nil synced)))
+          start (ap content it.is ∙ sym (append-nil synced)) in
+      let full : Disk = run disk (writes n (length synced) pieces) in
+      let last : Appending synced coming n full =
+        at_the_end (Appending synced coming n) disk (writes n (length synced) pieces) all.0 in
+      let whole : Whole (synced ++ coming) n (act full (sync_file n)) =
+        flushed (synced ++ coming) n full last.stays all.1 in
+      let as_torn : Appending synced coming n (act full (sync_file n)) = record {
+        stays = whole.stays;
+        versions =
+            subst (λ (file : File). EachVersion (Torn synced coming) file.synced file.later)
+              (sym whole.is)
+              (subst (λ rest. Torn synced rest (synced ++ coming)) (append-nil coming)
+                (some_came synced coming []));
+      } in
+      (one_after_another _ disk (writes n (length synced) pieces) [ sync_file n ]
+          (every_crash synced coming n disk (writes n (length synced) pieces) all.0)
+          (appending_after_a_crash synced coming n full last,
+            appending_after_a_crash synced coming n _ as_torn),
+        subst (Whole (synced ++ coming) n)
+          (sym (run_both disk (writes n (length synced) pieces) [ sync_file n ])) whole)
+
+  -- ---- The cut that `open` makes when `replay` kept only the synced bytes
+
+  pub cut_is_safe : (synced coming : Bytes) (n : ℕ) (disk : Disk)
+      → Appending synced coming n disk
+      → AtEveryPoint
+          (AfterCrash (Appending synced coming n))
+          disk
+          [ truncate n (length synced), sync_file n ]
+        × Whole synced n (run disk [ truncate n (length synced), sync_file n ])
+  cut_is_safe synced coming n disk it =
+      let cut : Disk = act disk (truncate n (length synced)) in
+      let torn : Torn synced coming (content (disk.files n)) =
+        newest (disk.files n).synced (disk.files n).later it.versions in
+      let back : resize (content (disk.files n)) (length synced) ≡ synced =
+        cut_gives_the_synced synced coming (content (disk.files n)) torn in
+      let there =
+        file_there disk n
+          (changed (disk.files n) (resize (content (disk.files n)) (length synced))) in
+      let is_cut : Appending synced coming n cut = record {
+        stays = it.stays;
+        versions =
+            subst (λ (file : File). EachVersion (Torn synced coming) file.synced file.later)
+              (sym there)
+              (subst (Torn synced coming) (sym back) (nothing_came synced coming), it.versions);
+      } in
+      let whole : Whole synced n (act cut (sync_file n)) =
+        flushed synced n cut it.stays (ap content there ∙ back) in
+      ((appending_after_a_crash synced coming n disk it,
+          (appending_after_a_crash synced coming n cut is_cut,
+          appending_after_a_crash synced coming n _ (whole_is_appending synced coming n _ whole))),
+        whole)
+
+  -- When all of a record came, `open` cuts nothing. A process that was killed may not have flushed it,
+  -- so `open` does.
+  pub flush_of_a_whole_one_is_safe : (synced coming : Bytes) (n : ℕ) (disk : Disk)
+      → Appending synced coming n disk
+      → content (disk.files n) ≡ synced ++ coming
+      → AtEveryPoint (AfterCrash (Appending synced coming n)) disk [ sync_file n ]
+        × Whole (synced ++ coming) n (run disk [ sync_file n ])
+  flush_of_a_whole_one_is_safe synced coming n disk it has =
+      let whole : Whole (synced ++ coming) n (act disk (sync_file n)) =
+        flushed (synced ++ coming) n disk it.stays has in
+      let as_torn : Appending synced coming n (act disk (sync_file n)) = record {
+        stays = whole.stays;
+        versions =
+            subst (λ (file : File). EachVersion (Torn synced coming) file.synced file.later)
+              (sym whole.is)
+              (subst (λ rest. Torn synced rest (synced ++ coming)) (append-nil coming)
+                (some_came synced coming []));
+      } in
+      ((appending_after_a_crash synced coming n disk it,
+          appending_after_a_crash synced coming n _ as_torn),
+        whole)
+
+-- ---- `compact`
+
+-- `compact` replaces the file as `save` of `stack/db` does, but it reports an error of the folder's
+-- `fsync`. The pieces are the records of the jobs that aren't done, and the next id.
+pub compact_is_old_or_new :
+    (folder : ℕ) (name partial : Name) (old : Bytes) (pieces : List Bytes) (disk : Disk)
+    → same partial name ≡ false
+    → same name partial ≡ false
+    → Holds folder name partial (some old) disk
+    → let actions : List Action =
+        replace folder name partial (created disk folder partial) pieces in
+      AtEveryPoint
+        (AfterCrash (OldOrNew folder name partial (some old) (some (flatten pieces))))
+        disk actions
+      × Holds folder name partial (some (flatten pieces)) (run disk actions)
+compact_is_old_or_new folder name partial old pieces disk apart apart_too holds =
+    (replace_is_old_or_new name partial apart apart_too folder disk pieces holds,
+      replace_is_durable name partial apart apart_too folder disk pieces holds)

@@ -153,7 +153,10 @@ fn link(
     steps::link_inputs(arguments, objects, &positions, pool)
 }
 
-/// Compiles every crate at O3 and links the objects, since only that link can write a Windows program.
+/// Compiles every crate at O3 and links the objects, since only that link can write a Windows program. A built
+/// crate that has its O3 object beside its other files (`NAME.rts`, which `object -O3` wrote from the same bodies)
+/// is not compiled again, so a program over the library costs what the program costs. The link takes the same
+/// objects either way, in the same order.
 #[never_panics]
 #[unconfined]
 fn link_optimized(
@@ -166,11 +169,43 @@ fn link_optimized(
     for it in listed {
         names.push(it.name);
     }
+    // Only the crates at the start, since the objects have to stay in the order of the crates. `--whole-program`
+    // makes one object of all of them.
+    let (mut ready, mut recorded, mut stems) = (Vec::new(), Vec::new(), Vec::new());
+    if !arguments.is_whole_program {
+        for it in listed {
+            let Some(stem) = it.built() else {
+                break;
+            };
+            let path = format!("{stem}.rts");
+            if !disk::is_file(&path) {
+                break;
+            }
+            let (versions, input) = stored::Input::open(&path, arguments.limits, pool)?;
+            recorded.push(versions);
+            ready.push(input);
+            stems.push(stem);
+        }
+        // An object records the versions of the bodies that it was made from, and of those that it read. These
+        // have to be the ones that `build_listed` has just read and checked, or the object holds old code.
+        if let Some(at) = link_versions::first_not_made_from(&build.versions, &recorded) {
+            let (stem, name) = (stems.get(at).copied().unwrap_or(""), names.get(at).copied().unwrap_or(""));
+            return Err(format!(
+                "error: `{stem}.rts` was not made from the other files of `{name}` that this build reads (`{stem}.rti`, \
+                 `{stem}.rtc` and `{stem}.rtb`) by `object -O3`, so it may hold old code; copy the `.optimized` file of the \
+                 run that wrote those files over it, or remove `{stem}.rts` to compile `{name}` again with the program"
+            ));
+        }
+    }
     let bodies = std::mem::replace(&mut build.bodies, Vec::new());
-    let objects = bodies::optimized(arguments, names, bodies, pool)?;
+    let objects = bodies::optimized(arguments, names, bodies, ready.len(), pool)?;
     let mut inputs = Vec::new();
     for object in objects {
         inputs.push(stored::Input::Loaded(object));
+    }
+    // `optimized` gives the last crate first, so the ones that were not compiled follow in that order.
+    while let Some(input) = ready.pop() {
+        inputs.push(input);
     }
     steps::link_inputs(arguments, inputs, &build.positions, pool)
 }
@@ -209,9 +244,14 @@ fn note_unproved(arguments: &Arguments<'_>, listed: &[Crate<'_>]) -> Result<(), 
         }
     }
     if arguments.is_windows {
-        return disk::note("this build checks no proof, and nothing models Windows, so nothing about this program is proved");
+        disk::note("this build checks no proof, and nothing models Windows, so nothing about this program is proved")?;
+    } else {
+        disk::note("this build checks no proof, so no theorem covers it")?;
     }
-    disk::note("this build checks no proof, so no theorem covers it")
+    if arguments.is_unchecked() {
+        return disk::note("`--unchecked` leaves out the checks of each index, sum, division and shift, so an overflow wraps and an index past the end reads other memory");
+    }
+    Ok(())
 }
 
 #[derive(Drop)]

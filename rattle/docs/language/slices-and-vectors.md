@@ -11,7 +11,7 @@ r[array.index]
 `a[i]` reads the item at `i`, counting from 0. A single index has to be a `usize`, and an `i32` is refused with ``expected `usize`, found `i32` ``.
 
 r[array.index-panics]
-In the Rust dialect, an index into a slice that is not below the length panics with a message such as `index out of bounds: the len is 3 but the index is 3`. Without it, the index has a goal to prove, as [the guide](../REFERENCE.md#operators-need-a-proof) says.
+In the Rust dialect, an index into a slice that is not below the length panics with a message such as `index out of bounds: the len is 3 but the index is 3`. Without it, the index has a goal to prove, as [the guide](../REFERENCE.md#operators-need-a-proof) says. A build that proves nothing checks that goal as the program runs, and panics the same way.
 
 ## Slices
 

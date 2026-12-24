@@ -35,6 +35,13 @@ fn place(v: &Value) -> Result<usize, String> {
     Ok(v.as_u64().ok_or("not an index")? as usize)
 }
 
+/// A number that a row states for a `u32` field: one past `u32::MAX` is refused, not kept to
+/// its low 32 bits (a sort of 2^32 would otherwise read as sort 0).
+fn numbered(v: &Value, what: &str) -> Result<u32, String> {
+    let n = v.as_u64().ok_or(what)?;
+    u32::try_from(n).map_err(|_| format!("{what} {n} is past u32::MAX"))
+}
+
 fn mark(row: &Value, key: &str) -> Result<bool, String> {
     (row[key].as_bool()).ok_or_else(|| format!("a row without `{key}`"))
 }
@@ -92,17 +99,22 @@ impl Fixity {
         json!([assoc, self.level])
     }
 
-    /// `null` is no fixity.
+    /// `null` is no fixity; anything else is the pair that [`Fixity::json`] writes: one of `left`,
+    /// `right` or `non`, and a level.
     pub fn of_json(v: &Value) -> Result<Option<Fixity>, String> {
-        let Some([assoc, level]) = v.as_array().map(Vec::as_slice) else {
+        if v.is_null() {
             return Ok(None);
+        }
+        let Some([assoc, level]) = v.as_array().map(Vec::as_slice) else {
+            return Err(format!("fixity {v}"));
         };
         let assoc = match assoc.as_str() {
             Some("left") => Assoc::Left,
             Some("right") => Assoc::Right,
-            _ => Assoc::Non,
+            Some("non") => Assoc::Non,
+            _ => return Err(format!("fixity word {assoc}")),
         };
-        let level = level.as_u64().ok_or("fixity level")? as u32;
+        let level = numbered(level, "fixity level")?;
         Ok(Some(Fixity { assoc, level }))
     }
 }
@@ -222,7 +234,7 @@ impl Kind {
             },
             Value::Object(o) if o.contains_key("field") => Kind::Field {
                 record: place(&o["field"])?,
-                index: (v["index"].as_u64()).ok_or("a field without its index")? as u32,
+                index: numbered(&v["index"], "a field's index")?,
                 fixity: Fixity::of_json(&v["fixity"])?,
                 public: v["pub"].as_bool().ok_or("a field without its mark")?,
                 opened: v["opened"].as_bool(),
@@ -268,7 +280,7 @@ impl StandsFor {
     }
 
     fn of_json(v: &Value) -> Result<StandsFor, String> {
-        let number = |key: &'static str| Ok::<_, String>(v[key].as_u64().ok_or(key)? as u32);
+        let number = |key: &'static str| numbered(&v[key], key);
         Ok(if let Some(name) = v.get("def") {
             StandsFor::Def(string(name)?)
         } else if let Some(name) = v.get("sealed") {
@@ -430,7 +442,7 @@ impl Global {
         };
         let block = |it: &Value| {
             let it = it.as_array().filter(|it| it.len() == 3).ok_or("block")?;
-            let number = |k: usize| it[k].as_u64().map(|n| n as u32).ok_or(["b", "l", "p"][k]);
+            let number = |k: usize| numbered(&it[k], ["b", "l", "p"][k]);
             Ok::<_, String>([number(0)?, number(1)?, number(2)?])
         };
         let at_least = |it: &Value| {
@@ -611,7 +623,7 @@ impl Derived {
 
     pub fn of_json(row: &Value) -> Result<Derived, String> {
         let ap = |it: &Value| {
-            let con = it[0].as_u64().ok_or("ap constructor")? as u32;
+            let con = numbered(&it[0], "ap constructor")?;
             Ok::<_, String>((con, string(&it[1])?))
         };
         let tail = |it: &Value| match it.as_array().map(Vec::as_slice) {
@@ -619,7 +631,7 @@ impl Derived {
             _ => Err("tail".to_string()),
         };
         let tails = |it: &Value| {
-            let con = it[0].as_u64().ok_or("tails constructor")? as u32;
+            let con = numbered(&it[0], "tails constructor")?;
             let all = it[1].as_array().ok_or("tails")?.iter().map(tail);
             Ok::<_, String>((con, all.collect::<Result<_, _>>()?))
         };
@@ -631,7 +643,7 @@ impl Derived {
         }
         Ok(Derived {
             data: string(&row["data"])?,
-            sort: row["sort"].as_u64().ok_or("sort")? as u32,
+            sort: numbered(&row["sort"], "sort")?,
             ap: list(row, "ap")?.iter().map(ap).collect::<Result<_, _>>()?,
             tails: (list(row, "tails")?.iter().map(tails)).collect::<Result<_, _>>()?,
             named,
@@ -682,7 +694,7 @@ impl Interface {
             beside_a_child: Object(v).beside_a_child()?,
             taken_at: (taken_at.map(|(spelling, it)| Ok((spelling.clone(), string(it)?))))
                 .collect::<Result<_, String>>()?,
-            takes: Object(v).takes(),
+            takes: Object(v).takes()?,
             blocks: Object(v).blocks()?,
         })
     }
@@ -740,7 +752,7 @@ pub struct Rows {
     /// each with [`Object::taken_at`]
     pub modules: Read<Vec<Read<(Module, Read<Option<String>>)>>>,
     pub beside_a_child: Read<Vec<String>>,
-    pub takes: u32,
+    pub takes: Read<u32>,
     pub blocks: Read<Vec<Block>>,
     pub lines_named: Vec<String>,
     /// whether a row names another by its stable name
@@ -802,8 +814,11 @@ impl<'v> Object<'v> {
         passes(self.0[TAKEN_AT].get(spelling))
     }
 
-    pub fn takes(self) -> u32 {
-        self.0[TAKES].as_u64().unwrap_or(0) as u32
+    pub fn takes(self) -> Result<u32, String> {
+        match self.0[TAKES].as_u64() {
+            None => Ok(0),
+            Some(n) => u32::try_from(n).map_err(|_| format!("takes {n} is past u32::MAX")),
+        }
     }
 
     /// Each after those to which it has rows.

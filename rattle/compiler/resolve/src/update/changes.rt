@@ -45,6 +45,7 @@ impl Changes {
         changes.is_everything = !old.names().has_same_fallbacks(new.names())
             || !old.settings.is_same(&new.settings)
             || old.is_unconfined() != new.is_unconfined()
+            || old.prints_panics() != new.prints_panics()
             || old.forms.all() != new.forms.all()
             || old.contested_traits != new.contested_traits
             || may_move_glob_traits(old, new)

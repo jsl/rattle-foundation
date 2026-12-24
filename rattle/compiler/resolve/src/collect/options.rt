@@ -140,7 +140,13 @@ impl CrateSettings {
     pub(crate) fn of(&self, names: &Names, module: ItemId) -> Settings {
         let mut settings = self.picked(names, module);
         settings.lossy_casts |= self.configuration.has_lossy_casts;
+        settings.checked_operations |= self.configuration.has_checks;
         settings
+    }
+
+    /// Whether a build that proves nothing asked this crate for the checks of the Rust dialect.
+    pub(crate) fn has_checks(&self) -> bool {
+        self.configuration.has_checks
     }
 
     fn picked(&self, names: &Names, module: ItemId) -> Settings {
@@ -168,6 +174,7 @@ impl CrateSettings {
         self.edition.settings() == other.edition.settings()
             && self.by_module == other.by_module
             && self.configuration.has_lossy_casts == other.configuration.has_lossy_casts
+            && self.configuration.has_checks == other.configuration.has_checks
     }
 }
 

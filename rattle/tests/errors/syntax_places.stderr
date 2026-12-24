@@ -1,0 +1,91 @@
+error: expected `;`
+ --> syntax_places.rt:8:14
+  |
+8 |     let x = 1
+  |              ^
+
+error: expected `;`
+  --> syntax_places.rt:13:14
+   |
+13 |     let x = 1
+   |              ^
+
+error: expected `;`
+  --> syntax_places.rt:17:14
+   |
+17 |     let x = 1
+   |              ^
+
+error: expected `;`
+  --> syntax_places.rt:22:14
+   |
+22 |     let x = 1 // not finished
+   |              ^
+
+error: expected `;`
+  --> syntax_places.rt:27:14
+   |
+27 |     let x = 1
+   |              ^
+
+error: expected `;`
+  --> syntax_places.rt:33:14
+   |
+33 |     let x = 1 /* not
+   |              ^
+
+error: expected `;`
+  --> syntax_places.rt:38:15
+   |
+38 |     let x = 1 let y = 2;
+   |               ^^^
+
+error: expected `,` or `)`
+  --> syntax_places.rt:43:8
+   |
+43 |       2
+   |        ^
+
+error: expected `,` or `]`
+  --> syntax_places.rt:49:15
+   |
+49 |              2
+   |               ^
+
+error: expected `,` or `}`
+  --> syntax_places.rt:54:21
+   |
+54 |     let s = S { a: 1
+   |                     ^
+
+error: expected `;`
+  --> syntax_places.rt:59:14
+   |
+59 |     let x: u8
+   |              ^
+
+error: expected `,` or `)`
+  --> syntax_places.rt:65:15
+   |
+65 |              2
+   |               ^
+
+error: expected `,` or `)`
+  --> syntax_places.rt:71:11
+   |
+71 |          b
+   |           ^
+
+error: expected `,` or `>`
+  --> syntax_places.rt:77:17
+   |
+77 |                B
+   |                 ^
+
+error: expected `,` or `}`
+  --> syntax_places.rt:83:15
+   |
+83 |         1 => a
+   |               ^
+
+found 15 errors

@@ -290,8 +290,8 @@ class StatusTests(ProveBase):
         project = cargo_rattle.load_project(args)
         lines = cargo_rattle.status_lines(cargo_rattle.status_report(project, self.dir / "target"))
         self.assertEqual(len(lines), 3)
-        self.assertIn("0 are proved, 2 state a contract that nothing checked, 1 state none, "
-                      "and 1 are foreign", lines[0])
+        self.assertIn("0 proved by `cargo rattle prove`, 2 with a contract that no proof covers, "
+                      "1 with no contract, 1 foreign", lines[0])
         self.assertIn("1 foreign function (app::getpid)", lines[1])
         self.assertIn("THREAT_MODEL.md", lines[1])
         self.assertIn("cargo rattle status", lines[2])
@@ -697,6 +697,25 @@ class StatusTests(ProveBase):
             self.assertEqual(self.prove(self.dir)[0], 0)  # one folder named by the user is enough
             self.assertEqual(self.states()["app::main"], "proved")
 
+    def test_a_record_without_features_stands_for_no_features_only(self):
+        self.stand()
+        file = self.dir / "target/prove/record.json"
+        record = json.loads(file.read_text(encoding="utf-8"))
+        del record["programs"]["app"]["features"]
+        file.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(self.states()["app::main"], "proved")
+        manifest = self.dir / "Rattle.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["features"] = {"default": ["fast"], "fast": []}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        # the manifest is one of the proved files, so write its new sum into the old record
+        for key in list(record["programs"]["app"]["manifests"]):
+            path = self.dir / "Rattle.json"
+            if key.endswith("Rattle.json"):
+                record["programs"]["app"]["manifests"][key] = cargo_rattle._hash_file(path)
+        file.write_text(json.dumps(record), encoding="utf-8")
+        self.assert_unproved("the features of `app` differ")
+
     def test_a_verdict_file_replaced_is_unproved(self):
         self.stand()
         (self.dir / "target/prove/bin/app").write_bytes(b"not the verdict")
@@ -716,11 +735,11 @@ class StatusTests(ProveBase):
         project = cargo_rattle.load_project(args)
         lines = cargo_rattle.status_lines(cargo_rattle.status_report(project, self.dir / "target",
                                                                      compiler=args.compiler))
-        self.assertIn("2 are proved", lines[0])
+        self.assertIn(": 2 proved by", lines[0])
         self.edit("src/main.rt", "#[total]\nfn main() { loop {} }\n")
         lines = cargo_rattle.status_lines(cargo_rattle.status_report(project, self.dir / "target",
                                                                      compiler=args.compiler))
-        self.assertIn("0 are proved", lines[0])
+        self.assertIn(": 0 proved by", lines[0])
 
     # --- `proved` comes only from what the proof names
 

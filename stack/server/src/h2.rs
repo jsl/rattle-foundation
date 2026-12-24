@@ -109,12 +109,14 @@ pub(crate) fn sniff(stream: &mut impl Read, life: &Life, buffer: &mut Vec<u8>) -
         }
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,
-            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                if life.set_timeout.is_some() && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
+            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                let again = life.set_timeout.is_some() || e.kind() == ErrorKind::Interrupted;
+                if again && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
                     continue;
                 }
                 0
             }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue, // by a signal: `before_read` looks at the deadline
             Err(e) => return Err(e),
         };
         match (n, buffer.is_empty()) {
@@ -259,13 +261,13 @@ impl<S: Read + Write> Session<'_, S> {
     }
 
     /// One read from the stream, its frames looked at. A wait that ran out of
-    /// time with nothing read is not an error here.
+    /// time, or that a signal ended, with nothing read is not an error here.
     fn read(&mut self) -> io::Result<()> {
         let mut chunk = [0u8; 16 * 1024];
         match self.stream.read(&mut chunk) {
             Ok(0) => self.eof = true,
             Ok(n) => self.receive(&chunk[..n])?,
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
             Err(e) => return Err(e),
         }
         Ok(())

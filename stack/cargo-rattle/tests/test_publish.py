@@ -351,10 +351,10 @@ class PublishRefuses(Case):
         self.refused(self.publish(self.package(), license=" MIT"), "license-form")
 
     def test_a_name_that_is_too_short(self):
-        self.refused(self.publish(self.package(name="ab")), "manifest-name", "3 to 32")
+        self.refused(self.publish(self.package(name="ab")), "manifest-name", "3 to 64")
 
     def test_a_name_that_is_too_long(self):
-        self.refused(self.publish(self.package(name="a" * 33)), "manifest-name")
+        self.refused(self.publish(self.package(name="a" * 65)), "manifest-name")
 
     def test_a_reserved_name(self):
         for name in ("cargo", "rattle", "core", "std", "antt"):
@@ -859,6 +859,14 @@ class AgainstTheValidator(Case):
         status, out, err = self.publish(folder)
         self.assertEqual(status, 0, err)
         code, said = self.validate("packages/pa/parser.json", self.entry(out), 1000002, "me", True)
+        self.assertEqual(code, 0, said)
+
+    def test_a_new_package_with_a_name_of_64_characters(self):
+        name = "p" + "a" * 63  # the longest name (RFC: 3 to 64); partners' indexes have such names
+        status, out, err = self.publish(self.package(name=name))
+        self.assertEqual(status, 0, err)
+        code, said = self.validate("packages/pa/%s.json" % name, self.entry(out), 1000002, "me",
+                                   True)
         self.assertEqual(code, 0, said)
 
     def test_a_new_version(self):

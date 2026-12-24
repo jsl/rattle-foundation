@@ -81,7 +81,7 @@ MOST_MANIFEST = 1 << 20  # bytes of a manifest that `build` reads
 MOST_MANIFEST_DEPTH = 16
 MOST_NEW_NAMES = 3  # new names an account may add in 24 hours (V2), counting its open pull requests
 MOST_REQUIRES = 32  # names in `requires`: each one is a file that the validator reads
-SHORTEST_NAME, LONGEST_NAME = 3, 32  # V2, in the index only
+SHORTEST_NAME, LONGEST_NAME = 3, 64  # V2, in the index only
 
 # Every code: (rule, status, words). A reason says more (the file, the line, the field); the code and the rule are
 # fixed. The test checks that this table, the code and the vectors agree.
@@ -133,7 +133,7 @@ CODES = {
     "not-append": ("V1", "refuse", "the file after the change does not begin with the exact bytes of the file before"),
     "lines-combo": ("V1", "refuse", "the added lines are not one allowed set of records"),
     # The name (V2).
-    "name-form": ("V2", "refuse", "a name is not 3 to 32 lowercase letters, digits, underscores and dashes starting with a letter"),
+    "name-form": ("V2", "refuse", "a name is not 3 to 64 lowercase letters, digits, underscores and dashes starting with a letter"),
     "name-reserved": ("V2", "refuse", "a name in reserved.txt, or a device name of Windows"),
     "name-confusable": ("V2", "refuse", "a name whose confusable key is another name's"),
     "name-near": ("V2", "hold", "a name one edit away from another name"),
@@ -1179,7 +1179,8 @@ ARCHIVE_CODES = {
 MOST_ENTRIES = 10_000  # V5
 MOST_UNPACKED = 256 << 20  # V5: bytes of all entries, uncompressed
 MOST_NAME_BYTES = 200  # V5: an entry name, with its NAME-VERS/ (a Windows path has 260 and the archive is unpacked below a long one)
-MOST_PART_BYTES = 64  # V5: one part of an entry name
+MOST_PART_BYTES = 64  # V5: one part of an entry name below NAME-VERS/
+MOST_TOP_BYTES = LONGEST_NAME + 1 + 29  # V5: NAME-VERS/ itself: the longest name, a dash, 9.9.9 of 9 digits each
 MOST_FOLDERS_DEEP = 16  # V5: folders below NAME-VERS/ (the file is not counted)
 MOST_REDIRECTS = 3  # V4
 MOST_SECONDS = 60  # V4: the whole download, redirects included
@@ -1303,9 +1304,10 @@ def _name_parts(entry, prefix):
     if parts[0] != prefix or (len(parts) == 1 and not entry.is_dir):
         raise _no("zip-name-prefix", "%s does not start with %s" % (entry.where(), q(prefix + "/")))
     # What a file system or a build tool of the reader would take for something else (the RFC, V5).
-    for part in parts:
-        if len(part) > MOST_PART_BYTES:
-            raise _no("zip-name-form", "%s has a part of %d bytes, and a part has at most %d" % (entry.where(), len(part), MOST_PART_BYTES))
+    for number, part in enumerate(parts):
+        most = MOST_TOP_BYTES if number == 0 else MOST_PART_BYTES  # NAME-VERS is a part too, and the name may have 64
+        if len(part) > most:
+            raise _no("zip-name-form", "%s has a part of %d bytes, and a part has at most %d" % (entry.where(), len(part), most))
         if _WINDOWS_CHARACTERS.search(part) or part[0] == " " or part.split(".")[0].rstrip(" ").lower() in _WINDOWS_FILE_DEVICES:
             raise _no("zip-name-windows", "%s has the part %s, which Windows cannot have in a name" % (entry.where(), q(part)))
         if part.lower() in _BAZEL_FILES or part.lower().endswith(".bzl"):

@@ -212,7 +212,7 @@ A library function's contract is in its source, as in `grep -Rn -A6 'fn swap' ra
 ## Rust habits that fail
 
 - A struct, an enum, a type parameter, a closure parameter or a `dyn` can't go out of scope unless it is `Drop` or `Copy`. Write `#[derive(Drop)]`, `T: Drop`, `impl Fn(u8) + Drop` and `Box<dyn S + Drop>`.
-- `+`, `[i]`, `as` and float operators are goals, and nothing checks them at run time.
+- `+`, `[i]`, `as` and float operators are goals. A build with no proof checks `+`, `[i]` and the other integer operators as it runs, but not `as` or float operators.
 - Iterator chains, closures that capture `&mut`, `dyn`, `Cell` and match guards are hard to prove things about. Use `for` loops, generics, `&mut` and plain arms.
 - Raw pointers need a proof by hand, which is much more work. Where you can choose, use indices, `split_at_mut`, `Simd`, `std::slot` (`Slot`, and `Slots` on the heap) or the library's collections. Where you can't, label one block and give `f-LABEL` in `Invariants.antt`, since a label alone does nothing.
 - An impl can't add clauses. Put them on the trait, over a `ghost` member.

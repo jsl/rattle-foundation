@@ -38,6 +38,9 @@ pub struct Configuration {
     pub has_lossy_casts: bool,
     /// Whether the crate is for Windows, so that `cfg` finds Windows' values of `target_os` and the rest.
     pub is_windows: bool,
+    /// Whether the crate's operators, indices and casts check at run time, as they do in the Rust dialect, and its
+    /// panics print their message and place. Only a build that proves nothing says so.
+    pub has_checks: bool,
     /// The year of the edition that its `.rs` files are written for.
     pub edition: u16,
     /// What `env!` finds: each name, with its value.
@@ -55,6 +58,7 @@ impl Configuration {
             has_debug_assertions: true,
             has_lossy_casts: false,
             is_windows: false,
+            has_checks: false,
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
             tests_below: Vec::new(),

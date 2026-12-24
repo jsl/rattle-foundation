@@ -200,7 +200,7 @@ impl AllLines {
 impl Scope {
     /// The batch that no file has. It has the built-in items, or else the files' statics.
     pub fn own_batch(&self) -> Option<ItemId> {
-        if self.definitions.is_unconfined() {
+        if self.definitions.prints_panics() {
             Some(ItemId::root(self.definitions.krate()))
         } else {
             self.built_ins()
@@ -209,7 +209,7 @@ impl Scope {
 
     /// Gives the modules whose lines may have moved. That is all of them, in a new scope.
     pub fn update_lines(&mut self, modules: &[Module]) -> Vec<ItemId> {
-        self.lines.has_locations = self.definitions.is_unconfined();
+        self.lines.has_locations = self.definitions.prints_panics();
         self.lines.has_new_files = self.lines.has_locations && !self.lines.has_files_of(modules);
         if !self.lines.has_locations {
             self.lines.files.clear();
@@ -279,7 +279,7 @@ pub fn of_operations(
 
 /// Whether it will have any, once the crate has resolved.
 pub fn has_operations(scope: &Scope, member: &Member, tree: &Tree) -> bool {
-    scope.definitions.is_unconfined()
+    scope.definitions.prints_panics()
         && tree.nodes().iter().any(|node| blamed(scope, member, tree, node.0, node.2).is_some())
 }
 

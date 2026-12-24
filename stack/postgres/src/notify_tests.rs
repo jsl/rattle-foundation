@@ -122,7 +122,10 @@ impl Peer {
     fn closed(&mut self) -> bool {
         self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut one = [0u8; 1];
-        matches!(self.stream.read(&mut one), Ok(0) | Err(_))
+        match self.stream.read(&mut one) {
+            Ok(n) => n == 0,
+            Err(e) => !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+        }
     }
 }
 

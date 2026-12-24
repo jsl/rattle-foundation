@@ -199,10 +199,14 @@ class SearchTests(unittest.TestCase):
 
     def test_an_entry_of_the_wrong_form_is_refused(self):
         good = listing("http")
-        for bad in (dict(good, name="Http"), dict(good, name="x" * 33), dict(good, version="1.0"),
+        for bad in (dict(good, name="Http"), dict(good, name="x" * 65), dict(good, version="1.0"),
                     dict(good, description=1), dict(good, yanked="no"), "http", {"name": "http"}):
             _, err, _ = self.run_site(json.dumps([good, bad]).encode(), code=1)
             self.assertIn("search-invalid", err)
+
+    def test_a_name_of_64_characters_is_listed(self):
+        out, _, _ = self.run_site(json.dumps([listing("x" * 64)]).encode())
+        self.assertIn("x" * 64 + ' = "0.1.0"', out)
 
     def test_search_json_text_is_cleaned_and_cut(self):
         body = json.dumps([listing("http", description="a\x1b[31mred" + "z" * 400)]).encode()
@@ -233,8 +237,8 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(cargo_rattle._printable("caf\u00e9", "ascii"), "caf?")
         self.assertEqual(cargo_rattle._printable("caf\u00e9", None), "caf\u00e9")
 
-    def test_the_default_index_is_the_index_repository(self):
-        self.assertEqual(cargo_rattle.SEARCH_INDEX, cargo_rattle.INDEX)
+    def test_there_is_no_default_index_to_search(self):
+        self.assertFalse(hasattr(cargo_rattle, "SEARCH_INDEX"))
 
 
 if __name__ == "__main__":

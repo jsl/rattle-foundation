@@ -26,11 +26,15 @@ PAIRS = {
     "settings": ("net/dns/settings.rt", "net/dns/settings.windows.rt"),
     "signal": ("signal.rt", "signal.windows.rt"),
     "control": ("fs/control.rt", "fs/control.windows.rt"),
+    "process": ("process.rt", "process.windows.rt"),
 }
 
 # What the interfaces of a pair may differ in: (pair, a line of the original, its line in the twin, the reason).
 # An empty twin line means the line is gone. Lines that are only comments are not part of an interface.
 INTERFACE_DIFFERENCES = {
+    "process": [
+        ("", "use crate::os::windows::streams;", "`exit` keeps all 32 bits of the code"),
+    ],
     "control": [
         ("use crate::fs::{AsPath, File, Metadata, OpenOptions, Permissions};",
          "use crate::fs::{AsPath, File, Metadata, OpenOptions, Permissions, metadata};", "copy asks the size of the target"),
@@ -55,7 +59,8 @@ INTERFACE_DIFFERENCES = {
         ("fn after_name(mut name: &[u8], mut entry: &'static [u8]) -> Option<&'static [u8]>", "fn after_name(name: &[u8], entry: &'static [u8]) -> Option<&'static [u8]>", "private; the twin does not walk `name` and `entry` away"),
     ],
     "lookup": [
-        ("", "use crate::os::windows::net::{names, resolve};", "the hosts file's place, and which names are `localhost`"),
+        ("", "use crate::os::windows::net::{names, resolve};", "the hosts file's place, which names are `localhost`, and the lookup"),
+        ("use crate::net::dns::Resolver;", "", "Windows looks up a name, and not the resolver"),
     ],
     "settings": [
         ("use crate::fs;", "", "of_system no longer reads /etc/resolv.conf, and an interface is not named by a file"),
@@ -73,7 +78,7 @@ INTERFACE_DIFFERENCES = {
         ("", "use crate::vec::Vec;", "temp_dir builds a buffer"),
         ("", "use crate::os::windows::env::buffers::next_size;", "temp_dir's buffer grows by `next_size`, which ends"),
         ("", "use crate::os::windows::kernel32::GetTempPathW;", "temp_dir calls GetTempPathW"),
-        ("", "use crate::os::windows::wide::from_wide_lossy;", "temp_dir turns UTF-16 into UTF-8"),
+        ("", "use crate::os::windows::wide::from_wide;", "temp_dir turns UTF-16 into UTF-8"),
         ("use crate::fs;", "", "home_dir no longer reads /etc/passwd"),
         ("use crate::os::linux;", "", "home_dir no longer asks getuid"),
         ("#[partial]", "", "listed_home is gone with /etc/passwd"),

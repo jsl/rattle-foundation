@@ -48,12 +48,10 @@
 pub mod pure;
 
 use crate::os::windows::consts::FILE_ATTRIBUTE_DIRECTORY;
-use crate::os::windows::consts::FileAttributeTagInfo as TAG_CLASS;
 use crate::os::windows::error::{EBADF, ENAMETOOLONG, ENOENT, ENOTDIR, errno_of};
-use crate::os::windows::kernel32::{
-    CloseHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetFullPathNameW, GetLastError,
-};
-use crate::os::windows::types::{FileAttributeTagInfo, Handle};
+use crate::os::windows::files::tag_of;
+use crate::os::windows::kernel32::{CloseHandle, GetFinalPathNameByHandleW, GetFullPathNameW, GetLastError};
+use crate::os::windows::types::Handle;
 use crate::os::windows::wide::to_wide;
 use crate::vec::Vec;
 
@@ -182,13 +180,7 @@ fn lengthen(name: Vec<u16>) -> Result<Vec<u16>, u16> {
 #[partial]
 #[unconfined]
 fn is_directory_handle(handle: Handle) -> Result<bool, u16> {
-    let mut tag = FileAttributeTagInfo { attributes: 0, reparse_tag: 0 };
-    let size = core::mem::size_of::<FileAttributeTagInfo>() as u32;
-    let at = &mut tag as *mut FileAttributeTagInfo as *mut u8;
-    if unsafe { GetFileInformationByHandleEx(handle, TAG_CLASS, at, size) } == 0 {
-        return Err(errno_of(unsafe { GetLastError() }));
-    }
-    Ok(tag.attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
+    Ok(tag_of(handle)?.attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
 /// `path` (bytes, no zero) as a name for Windows. `base` is the handle of the directory descriptor that a relative name

@@ -227,11 +227,11 @@ pub fn resolve_from<'s>(
     resolver.definitions.uncertain_macros = UncertainMacros::of(sources);
     let mut tree = resolver.collect(pool, sources, FullName::root(krate));
     resolver.definitions.read_extensions(sources);
-    let is_unconfined = resolver.definitions.is_unconfined();
+    let prints_panics = resolver.definitions.prints_panics();
     resolver
         .definitions
         .names_mut()
-        .set_std_preludes(is_unconfined);
+        .set_std_preludes(prints_panics);
 
     let expanded = resolver.expand_sites(pool, sources, &mut tree);
     let globs = resolver.resolve_if(expanded.is_complete(), pool, &tree);

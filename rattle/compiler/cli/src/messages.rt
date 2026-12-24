@@ -110,7 +110,7 @@ pub fn link_error(error: &link::Error, main: &str) -> String {
         Error::Collision(first, second) => collision(first, second),
         Error::Undefined(name) => undefined(name.as_str()),
         Error::Stale(name) => format!(
-            "`{}` has changed since a crate that uses it was compiled",
+            "`{}` has changed since a crate that uses it was compiled; if it is a private `const fn` with a check in it that a constant of another crate reaches, make it `pub` or build with `--unchecked`",
             name.as_str()
         ),
         Error::UnknownTarget(name, Symbol::Runtime(Runtime::SystemCall(id)))

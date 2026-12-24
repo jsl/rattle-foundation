@@ -88,7 +88,7 @@ impl<T> Option<T> {
     }
 
     #[inline]
-    pub fn replace(&mut self, value: T) -> Option<T>
+    pub const fn replace(&mut self, value: T) -> Option<T>
         ensures { result ≡ self.old }
         ensures { self.new ≡ Some value }
     {
@@ -362,7 +362,7 @@ impl<T: Drop> Option<T> {
 
 impl<T> Option<&T> {
     #[inline]
-    pub fn copied(self) -> Option<T>
+    pub const fn copied(self) -> Option<T>
     where
         T: Copy,
         ensures { result ≡ elim self [ Some value ↦ Some value.now | None ↦ None ] }
@@ -393,7 +393,7 @@ impl<T> Option<&T> {
 
 impl<T> Option<Option<T>> {
     #[inline]
-    pub fn flatten(self) -> Option<T>
+    pub const fn flatten(self) -> Option<T>
         ensures { result ≡ elim self [ Some inner ↦ inner | None ↦ None ] }
     {
         self?

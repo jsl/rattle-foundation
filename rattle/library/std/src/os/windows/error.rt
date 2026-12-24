@@ -38,9 +38,11 @@ pub const EFBIG: u16 = 27;
 pub const ENOSPC: u16 = 28;
 pub const ESPIPE: u16 = 29;
 pub const EROFS: u16 = 30;
+pub const EMLINK: u16 = 31;
 pub const EPIPE: u16 = 32;
 pub const EDOM: u16 = 33;
 pub const ERANGE: u16 = 34;
+pub const EDEADLK: u16 = 35;
 pub const ENAMETOOLONG: u16 = 36;
 pub const ENOSYS: u16 = 38;
 pub const ENOTEMPTY: u16 = 39;
@@ -71,6 +73,7 @@ pub const EHOSTDOWN: u16 = 112;
 pub const EHOSTUNREACH: u16 = 113;
 pub const EALREADY: u16 = 114;
 pub const EINPROGRESS: u16 = 115;
+pub const EDQUOT: u16 = 122;
 pub const ECANCELED: u16 = 125;
 
 /// The Linux errno for a Win32 or Winsock error code. Above each arm, the names in `winerror.h` and `winsock2.h` of its
@@ -120,8 +123,8 @@ pub fn errno_of(code: u32) -> u16 {
         132 => ESPIPE,
         // ERROR_CALL_NOT_IMPLEMENTED
         120 => ENOSYS,
-        // ERROR_SEM_TIMEOUT, ERROR_TIMEOUT
-        121 | 1460 => ETIMEDOUT,
+        // ERROR_SEM_TIMEOUT, WAIT_TIMEOUT, ERROR_DRIVER_CANCEL_TIMEOUT, ERROR_COUNTER_TIMEOUT, ERROR_TIMEOUT
+        121 | 258 | 594 | 1121 | 1460 => ETIMEDOUT,
         // ERROR_NO_SYSTEM_RESOURCES: what `DuplicateHandle`, `CreateFileW` and `CreatePipe` answer when the process has
         // all the handles that Windows gives one (about 16.7 million; measured on Windows Server 2025). Linux's word
         // for that is `EMFILE`, which `std`'s callers (`try_clone_to_owned`, `File::open`, `pipe`) already expect. The
@@ -147,6 +150,12 @@ pub fn errno_of(code: u32) -> u16 {
         681 | 1921 => ELOOP,
         // ERROR_OPERATION_ABORTED
         995 => ECANCELED,
+        // ERROR_POSSIBLE_DEADLOCK
+        1131 => EDEADLK,
+        // ERROR_TOO_MANY_LINKS
+        1142 => EMLINK,
+        // ERROR_DISK_QUOTA_EXCEEDED
+        1295 => EDQUOT,
         // ERROR_IO_PENDING
         997 => EINPROGRESS,
         // ERROR_NETWORK_UNREACHABLE
@@ -223,6 +232,8 @@ pub fn errno_of(code: u32) -> u16 {
         10064 => EHOSTDOWN,
         // WSAEHOSTUNREACH
         10065 => EHOSTUNREACH,
+        // WSAEDQUOT
+        10069 => EDQUOT,
         _ => EIO,
     }
 }

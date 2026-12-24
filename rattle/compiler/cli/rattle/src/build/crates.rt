@@ -22,6 +22,8 @@ pub struct Crate<'a> {
     pub below: Vec<usize>,
     pub features: Vec<String>,
     pub has_debug_assertions: bool,
+    /// Whether its operators, indices and panics check and print at run time, as the Rust dialect's do.
+    pub has_checks: bool,
     pub edition: Option<u16>,
     pub variables: Vec<(String, String)>,
     /// Whether a `.windows.rt` file stands in for its `.rt` file.
@@ -222,6 +224,7 @@ fn parse_one<'a>(
         path,
         features: arguments.features_of(name),
         has_debug_assertions: arguments.has_debug_assertions(name),
+        has_checks: arguments.has_checks(name),
         edition: arguments.edition_of(name),
         variables: arguments.variables_of(name),
         is_windows: arguments.is_windows,

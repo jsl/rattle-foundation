@@ -10,3 +10,7 @@ from RattleOwnership.References use RefValue
 abbrev pub contents : {T : Type 0} → Cow (RefValue T) T → T
 contents (Cow.Borrowed reference) = reference.now
 contents (Cow.Owned value) = value
+
+-- The same of a pointer that owns its elements, which a contract sees as their list.
+abbrev pub itself : {T : Type 0} → T → T
+itself value = value

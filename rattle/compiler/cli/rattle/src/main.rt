@@ -13,6 +13,7 @@ mod axioms;
 mod bodies;
 mod build;
 mod config;
+mod contract_list;
 mod expand;
 mod foreign;
 mod hosted;
@@ -128,6 +129,7 @@ fn run() -> Result<(), String>
         | Step::Imports
         | Step::Link => { cli::compile(&arguments, &pool) }
         Step::TestList => testing::list(&arguments, &pool),
+        Step::ContractList => contract_list::run(&arguments, &pool),
     };
     unedited(&arguments, outcome)
 }

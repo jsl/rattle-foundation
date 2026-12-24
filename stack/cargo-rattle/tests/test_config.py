@@ -66,7 +66,9 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("one =", self.run_in("search")[0])
         self.assertIn("two =", self.run_in("search", "--index", str(self.top / "two"))[0])
 
-    def test_with_no_settings_each_command_asks_the_public_index(self):
+    def test_with_no_settings_only_the_commands_for_our_own_index_ask_it(self):
+        """`add`, `search` and `update` have no default index (see test_known_indexes);
+        `publish` and `yank` write for the index of this project and still name it."""
         asked = []
 
         def source(where):
@@ -74,9 +76,8 @@ class ConfigTests(unittest.TestCase):
             raise SystemExit(0)
 
         with mock.patch.object(cargo_rattle, "IndexSource", source):
-            self.run_in("search")
             self.run_in("yank", "http", "0.1.0", "broken", "--owner", "1=me")
-        self.assertEqual(asked, [cargo_rattle.SEARCH_INDEX, cargo_rattle.INDEX])
+        self.assertEqual(asked, [cargo_rattle.INDEX])
 
     def test_the_nearest_file_wins_key_by_key_and_home_is_last(self):
         self.config(self.home, '[alias]\na = "home"\nb = "home"\nc = "home"\n')
@@ -96,7 +97,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_a_default_that_no_file_names(self):
         self.config(self.dir, '[registry]\ndefault = "gone"\n')
-        self.refused("search", words=['no registry "gone"', "none"])
+        self.refused("search", words=['no registry "gone"', "maraca"])
 
     def test_index_and_registry_together(self):
         self.refused("search", "--index", "x", "--registry", "y",

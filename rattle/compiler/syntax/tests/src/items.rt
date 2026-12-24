@@ -318,7 +318,7 @@ fn goes_on_after_an_error() {
     check("fn f() { + } mod a;", "Function [f] [{ + }];Module [a];");
     check(
         "#[a] pub fn f(a b) {} mod a;",
-        "Broken [#[a] pub fn f(a b) {}];Module [a]; Expected(CloseParen) at b",
+        "Broken [#[a] pub fn f(a b) {}];Module [a]; ExpectedEither(Comma, CloseParen) at b",
     );
     check(
         "fn f() { if a { } mod a;",
@@ -663,7 +663,7 @@ fn only_a_function_type_names_its_inputs() {
     );
     check_error(
         "type T = (a: u8,);",
-        Error::Expected(syntax::TokenKind::CloseParen),
+        Error::ExpectedEither(syntax::TokenKind::Comma, syntax::TokenKind::CloseParen),
     );
 }
 

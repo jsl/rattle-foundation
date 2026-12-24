@@ -63,7 +63,11 @@ class NetworkPaths(unittest.TestCase):
     # reads a file that is no manifest and no lock. A new one fails here, so that it is put through one of them.
     CHECKED = {"read_json", "_manifest_json"}
     NOT_A_MANIFEST = {"identity", "submit", "read_saved_samples", "read_listing", "read_install_record",
-                      "_named_functions", "_load_record", "read_recipe", "load"}
+                      "_named_functions", "_load_record", "read_recipe", "load",
+                      "read_releases",  # the list of releases, as it came over https
+                      "_contract_lines",  # the contracts that the compiler lists; none of their paths is opened
+                      "_prove_done",  # the JSON lines that `cargo rattle prove` printed, read by `watch --prove`
+                      "restore"}  # the seal of a kept proof cache: written by `prove` itself, in the user's own folder
 
     def test_no_manifest_is_read_in_a_way_that_skips_the_check(self):
         import ast

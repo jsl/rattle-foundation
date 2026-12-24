@@ -15,7 +15,7 @@ use crate::os::windows::dirs::pure::put_text;
 use crate::os::windows::paths::{AT_FDCWD, pure::MOST_UNITS};
 use crate::os::windows::error::{ERANGE, fail};
 use crate::os::windows::kernel32::{GetCurrentDirectoryW, GetLastError, GetModuleFileNameW, SetCurrentDirectoryW};
-use crate::os::windows::wide::from_wide_lossy;
+use crate::os::windows::wide::from_wide;
 
 /// The working directory as UTF-8, without a zero. Page: `win32/api/winbase/nf-winbase-getcurrentdirectory`: a
 /// buffer that is too short gets the size that is needed, with the zero. Another thread may change the directory
@@ -32,7 +32,7 @@ pub fn working_directory() -> Result<Vec<u8>, isize> {
         }
         if count < size {
             buffer.truncate(count);
-            return Ok(from_wide_lossy(buffer.as_slice()));
+            return Ok(from_wide(buffer.as_slice()));
         }
         if count > MOST_UNITS as usize {
             return Err(-(ERANGE as isize));
@@ -90,7 +90,7 @@ pub fn current_exe_bytes() -> Result<Vec<u8>, isize> {
         }
         if count < size {
             buffer.truncate(count);
-            return Ok(from_wide_lossy(buffer.as_slice()));
+            return Ok(from_wide(buffer.as_slice()));
         }
         if GetLastError() != ERROR_INSUFFICIENT_BUFFER || size > MOST_UNITS as usize {
             return Err(-(ERANGE as isize));

@@ -1,0 +1,66 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Database::save` with an error put in: its calls, and a crash that leaves an empty file.
+
+from RattleDenotation.Platform use Exchange
+from RattleDisk.Disk use Action
+from RattleDiskCalls.Effect use Paths, ask
+from RattleDiskCalls.Program use called
+from RattleDiskTests.Faults use
+    IsSafe, fsync_after_rename, fsync_after_rename_is_unsafe, no_fsync, no_fsync_is_unsafe
+from RattleDiskTests.Losses use start
+from RattleDiskTests.Toy use toy
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- Each path is a name in folder 0, but for the empty one, which is that folder.
+abbrev paths : Paths
+paths = record {
+  place = λ path. some (0, path);
+  folder = λ path. elim path [ [] ↦ some 0 | _ ↦ none ];
+}
+
+abbrev asked : List Exchange → Option (List Action)
+asked calls = elim (ask paths (record { disk = start; handles = λ _. none }) calls) [
+  | none ↦ none
+  | some it ↦ some it.actions
+]
+
+abbrev create_it : Exchange
+create_it = called "open" [ 0x8_0241, 0o666 ] [ [ 2 ] ] 3
+
+abbrev write_it : Exchange
+write_it = called "write" [ 3, 2 ] [ [ 8, 9 ] ] 2
+
+abbrev sync_all : Exchange
+sync_all = called "fsync" [ 3 ] [] 0
+
+abbrev close_it : Exchange
+close_it = called "close" [ 3 ] [] 0
+
+abbrev rename_it : Exchange
+rename_it = called "rename" [] [ [ 2 ], [ 1 ] ] 0
+
+abbrev open_folder : Exchange
+open_folder = called "open" [ 0x8_0000, 0 ] [ [] ] 3
+
+abbrev sync_it : Exchange
+sync_it = called "fsync" [ 3 ] [] 0
+
+-- With no error in it, these are the actions of the toy that is proved safe.
+pub save_asks :
+    asked [ create_it, write_it, sync_all, close_it, rename_it, open_folder, sync_it ] ≡ some toy
+save_asks = refl
+
+pub no_sync_all :
+    (asked [ create_it, write_it, close_it, rename_it, open_folder, sync_it ] ≡ some no_fsync)
+    × (IsSafe no_fsync → ⊥)
+no_sync_all = (refl, no_fsync_is_unsafe)
+
+pub sync_all_after_rename :
+    (asked [ create_it, write_it, rename_it, sync_all, close_it, open_folder, sync_it ]
+      ≡ some fsync_after_rename)
+    × (IsSafe fsync_after_rename → ⊥)
+sync_all_after_rename = (refl, fsync_after_rename_is_unsafe)

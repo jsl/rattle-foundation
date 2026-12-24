@@ -1,0 +1,15 @@
+{
+  "name": "RattleDiskPrograms",
+  "mounts": {
+    "RattleCallTable": "../../table",
+    "RattleDenotation": "../../../semantics/denotation",
+    "RattleDisk": "..",
+    "RattleDiskCalls": "../calls",
+    "RattleIntegers": "../../../semantics/integers",
+    "RattleLanguage": "../../../semantics/language",
+    "RattleLinux": "../../calls",
+    "native": "../../../../antt/lib/native",
+    "std": "../../../../antt/lib"
+  },
+  "native-extensions": ["nat", "char", "string"]
+}

@@ -12,6 +12,7 @@ import json
 import re
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -40,7 +41,6 @@ class OurOwnPlaces(unittest.TestCase):
         self.assertEqual(cargo_rattle.INDEX, "https://raw.githubusercontent.com/"
                          "rattle-foundation/crates-index/main/")
         self.assertEqual(cargo_rattle.INDEX_REPO, "rattle-foundation/crates-index")
-        self.assertEqual(cargo_rattle.SEARCH_INDEX, cargo_rattle.INDEX)
         self.assertEqual(cargo_rattle.RELEASES,
                          "https://github.com/rattle-foundation/rattle/releases")
 
@@ -63,7 +63,12 @@ class OurOwnPlaces(unittest.TestCase):
         a name like `you`: not a host that someone else could hand out."""
         text = (TOOL / "cargo-rattle").read_text(encoding="utf-8")
         hosts = set(re.findall(r"https://([A-Za-z0-9.-]+)", text))
-        allowed = {"github.com", "raw.githubusercontent.com", "example.org", "index.example.org"}
+        allowed = {"github.com", "raw.githubusercontent.com", "example.org", "index.example.org",
+                   "rattle-foundation.github.io"}  # the last is the project's own page, where the installer is
+        # maraca.dev (and any other address of KNOWN_INDEXES) is an index that somebody else runs. It
+        # is only ever used when a person names it (test_known_indexes.py): no command has it for a default.
+        allowed |= {urllib.parse.urlsplit(address).hostname
+                    for _name, address, _who in cargo_rattle.KNOWN_INDEXES}
         self.assertEqual({h for h in hosts if h not in allowed and "." in h}, set(), hosts)
 
 
@@ -89,7 +94,7 @@ class ReleaseTexts(unittest.TestCase):
 class NoIndexYet(test_publish.Case):
     """The index repository does not exist: its config.json is a 404."""
 
-    SENTENCE = "there is no package index yet"
+    SENTENCE = "runs no package index of its own yet"
 
     def setUp(self):
         super().setUp()
@@ -120,19 +125,6 @@ class NoIndexYet(test_publish.Case):
         self.assertEqual(len(err.strip().splitlines()), 1, err)  # one sentence, one line
         self.assertEqual(self.asked[-1], cargo_rattle.INDEX + "config.json")
 
-    def test_add_name(self):
-        (self.root / "Rattle.json").write_text(json.dumps(
-            {"name": "prog", "version": "0.1.0", "crates": {}, "packages": {}}), encoding="utf-8")
-        self.check(self.run_here("add", "tiny"))
-
-    def test_search(self):
-        self.check(self.run_here("search", "http"))
-
-    def test_update(self):
-        write_program(self.root, {"tiny": {"version": "0.1.0", "url": "https://example.org/t.zip",
-                                           "sha256": "0" * 64}})
-        self.check(self.run_here("update"))
-
     def test_publish(self):
         folder = self.package()
         with _cwd(folder):
@@ -140,12 +132,9 @@ class NoIndexYet(test_publish.Case):
                                       "--url", test_publish.url_of("parser", "0.1.0"))
         self.check(result)
 
-    def test_install_by_name(self):
-        self.check(self.run_here("install", "tiny"))
-
     def test_a_network_failure_stays_a_network_failure(self):
         self.network_error = "Name or service not known"
-        status, _, err = self.run_here("search", "http")
+        status, _, err = self.run_here("search", "http", "--index", "https://index.example.org/")
         self.assertEqual(status, 1, err)
         self.assertIn("dl-unreachable", err)
         self.assertNotIn(self.SENTENCE, err)
@@ -157,7 +146,7 @@ class NoIndexYet(test_publish.Case):
         cargo_rattle.fetch = fake
         (self.root / "Rattle.json").write_text(json.dumps(
             {"name": "prog", "version": "0.1.0", "crates": {}, "packages": {}}), encoding="utf-8")
-        status, _, err = self.run_here("add", "tiny")
+        status, _, err = self.run_here("add", "tiny", "--index", "https://index.example.org/")
         self.assertEqual(status, 1, err)
         self.assertIn("add-unknown", err)
         self.assertNotIn(self.SENTENCE, err)

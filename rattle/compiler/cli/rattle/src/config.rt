@@ -32,13 +32,15 @@ pub fn of_whole_build(arguments: &Arguments<'_>) -> Config {
     }
 }
 
-/// Only the optimizing code generator needs any.
+/// Only the optimizing code generator needs any, and no more than `most`, since each reserves its tables
+/// at once.
 #[never_panics]
 #[unconfined]
 pub fn workers(
     arguments: &Arguments<'_>,
     config: Config,
     pool: &Pool,
+    most: usize,
 ) -> Result<Vec<Worker>, String> {
     if config.optimizes_library() {
         return workers_for_library(pool);
@@ -47,7 +49,7 @@ pub fn workers(
         return Ok(Vec::new());
     };
 
-    let count = pool.threads();
+    let count = pool.threads().min(most).max(1);
     let mut workers = Worker::several_for(count, arguments.is_windows);
     if workers.is_empty() {
         return Err(format!(

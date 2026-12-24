@@ -118,6 +118,13 @@ class Hints(ProveBase):
         self.assertIn("help: make proofs/Lib.antt", err)
         self.assertIn("help: put `#[unconfined]`", err)
 
+    def test_a_compiler_that_does_not_know_a_flag_is_said_to_be_older_and_the_code_is_not_blamed(self):
+        status, _, err = self.fails_with("error: unknown option `--then-typing`\n")
+        self.assertNotEqual(status, 0)
+        self.assertIn("this compiler does not know `--then-typing`", err)
+        self.assertIn("the compiler is older", err)
+        self.assertNotIn("help: change the code, its contract or proofs/", err)
+
     def test_another_failure_gets_no_help_line_of_the_three_reasons(self):
         _, _, err = self.fails_with("error: `double` has goals that its tactic doesn't prove\n")
         for word in ("make proofs/", "put `#[unconfined]`", "define `"):

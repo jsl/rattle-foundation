@@ -87,7 +87,7 @@ def check_library(steps):
 def check_proved(steps):
     """No step is one of a crate that is not proved: its results say nothing, and the kit would vouch for them."""
     for step in steps:
-        for word in ("--unproved", "--lossy-casts"):
+        for word in ("--unproved", "--lossy-casts", "--checks"):
             if word in step["args"]:
                 die("the step %s of %s has %s: a kit holds only the results of proved crates"
                     % (step["mnemonic"], step["label"], word))

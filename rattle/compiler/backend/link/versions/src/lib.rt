@@ -148,6 +148,44 @@ pub fn check(objects: &[Versions]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The first of `objects` that was not made from the files that `current` stands for, if any. The files of the
+/// first of `current` made the first object, and so on. An object has to be of the same crate as its files, to
+/// record just the versions that those files have, and to have read only versions that some of `current` owns.
+/// An object that lacks any of these may hold the code of other files, which the check of `check` does not see
+/// since it compares the objects only with one another.
+pub fn first_not_made_from(current: &[Versions], objects: &[Versions]) -> Option<usize> {
+    let known = hashes_of(current);
+    let mut position = 0usize;
+    'objects: for object in objects {
+        let Some(files) = current.get(position) else {
+            return Some(position);
+        };
+        if !is_made_from(files, object, &known) {
+            return Some(position);
+        }
+        position = position.saturating_add(1);
+    }
+    None
+}
+
+fn is_made_from(files: &Versions, object: &Versions, known: &HashSet<u64>) -> bool {
+    let (wanted, own) = (files.own.as_slice(), object.own.as_slice());
+    if wanted.len() != own.len() {
+        return false;
+    }
+    'own: for ((krate, hash), (made_for, made)) in wanted.iter().zip(own.iter()) {
+        if krate.as_str() != made_for.as_str() || hash != made {
+            return false;
+        }
+    }
+    'used: for (_, hash) in object.used.as_slice() {
+        if !known.contains(hash) {
+            return false;
+        }
+    }
+    true
+}
+
 fn check_names(objects: &[Versions]) -> Result<(), Error> {
     let mut seen = HashSet::new();
     for object in objects {

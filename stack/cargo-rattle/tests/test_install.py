@@ -396,16 +396,16 @@ class FromTheIndex(Case):
         self.assertEqual(fake.calls, [])
         self.assertFalse(self.root.exists())
 
-    def test_without_an_index_the_name_is_refused_in_one_plain_sentence(self):
+    def test_without_an_index_the_name_is_refused_without_asking_one(self):
         fake = self.fake()
         asked = self.serve(False)
         got, _, err = run_cargo_rattle("install", "http")
         self.assertEqual(got, 1, err)
-        self.assertIn("there is no package index yet", err)
-        self.assertIn("add --path DIR", err)
+        self.assertIn("cannot install http from the index yet", err)
+        self.assertIn("--path DIR", err)
         self.assertNotIn("Traceback", err)
         self.assertEqual(fake.calls, [])
-        self.assertEqual(asked, [cargo_rattle.INDEX + "config.json"])
+        self.assertEqual(asked, [])  # no index is asked: there is no default one
 
     def test_name_at_version_is_read_and_refused_the_same_way(self):
         fake = self.fake()

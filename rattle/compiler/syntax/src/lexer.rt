@@ -131,6 +131,15 @@ impl<'src> Lexer<'src> {
         &self.input.as_str().as_bytes()[..self.previous_end as usize]
     }
 
+    /// Whether a line break lies between the end of the token before and the start of the next token,
+    /// in a comment or outside one. Only an error's place depends on it.
+    pub(crate) fn breaks_line(&self) -> bool {
+        match self.input.as_str().as_bytes().get(self.previous_end as usize..self.next.start) {
+            Some(gap) => gap.iter().any(|byte| *byte == b'\n'),
+            None => false,
+        }
+    }
+
     pub(crate) fn peek(&self) -> TokenKind
         ensures { result ≡ next_token self.now.rest }
     {

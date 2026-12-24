@@ -382,7 +382,50 @@ impl<'h> Machine<'h> {
         }
     }
 
+    /// Whether two trees of one connective have the same set of operands; false also where the task's allowance for
+    /// looking ends. Nothing is made, noted or metered, so that after a false the implications run as they would have.
+    fn same_factors(&mut self, a: Val, b: Val, kind: Kind) -> bool {
+        let mut sides = [Set::default(), Set::default()];
+        for (root, operands) in [a, b].into_iter().zip(&mut sides) {
+            let (mut work, mut seen) = (vec![root], Set::default());
+            while let Some(c) = work.pop() {
+                let Some(left) = self.conv.cof_factor_probe_left.checked_sub(1) else {
+                    return false;
+                };
+                self.conv.cof_factor_probe_left = left;
+                if !seen.insert(c) {
+                    continue;
+                }
+                if self.kind_of(c) == Some(kind) {
+                    work.extend([self.part(c, 0), self.part(c, 1)]);
+                } else {
+                    operands.insert(c);
+                }
+            }
+        }
+        sides[0] == sides[1]
+    }
+
+    /// Both implications. One connective over the same operands, in any order and grouping, is seen without them.
     pub fn equivalent(&mut self, a: Val, b: Val) -> bool {
+        // (of a symbol the implications note a read, which goes out with the answer)
+        if !cfg!(antt_plain_way)
+            && (a.flags() | b.flags()) & SYM == 0
+            && let Some(kind @ (Kind::CofAnd | Kind::CofOr)) = self.kind_of(a)
+            && self.kind_of(b) == Some(kind)
+        {
+            let [a0, a1] = [0, 1].map(|k| self.part(a, k));
+            let [b0, b1] = [0, 1].map(|k| self.part(b, k));
+            if a0 == b1 && a1 == b0 {
+                return true;
+            }
+            let nested = [a0, a1, b0, b1]
+                .into_iter()
+                .any(|c| self.kind_of(c) == Some(kind));
+            if nested && self.same_factors(a, b, kind) {
+                return true;
+            }
+        }
         self.entails(a, b) && self.entails(b, a)
     }
 
@@ -400,3 +443,6 @@ impl<'h> Machine<'h> {
         any
     }
 }
+
+#[cfg(test)]
+mod tests;

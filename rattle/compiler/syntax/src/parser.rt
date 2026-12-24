@@ -305,7 +305,7 @@ impl Parser<'_> {
         ensures { Parses (comma closer) self.old self.new }
     {
         if !self.eat(TokenKind::Comma) && !self.at(closer) {
-            self.fail(Error::Expected(closer));
+            self.fail(Error::ExpectedEither(TokenKind::Comma, closer));
         }
     }
 }
@@ -516,11 +516,16 @@ impl<'src> Parser<'src> {
         limit > 0
     }
 
+    /// Where an error is, and what it is. A missing `;`, `,` or closing bracket is placed at the end
+    /// of the token before, as `rustc` places a missing `;`, when the next token starts a later line
+    /// or the text ends: the next token is no help in finding where the mark goes. Otherwise it is
+    /// placed at the next token.
     fn here(&self, error: Error) -> (Span, Error) {
-        (
-            self.tokens.span(),
-            error.at_token(self.peek(), self.tokens.before(), self.tokens.front()),
-        )
+        let error = error.at_token(self.peek(), self.tokens.before(), self.tokens.front());
+        if error.wants_mark() && (self.at(TokenKind::End) || self.tokens.breaks_line()) {
+            return (Span::new(self.tokens.previous_end(), 0), error);
+        }
+        (self.tokens.span(), error)
     }
 
     #[cold]

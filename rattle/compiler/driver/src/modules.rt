@@ -333,6 +333,11 @@ impl Session {
     }
 
     /// And here.
+    pub fn set_checks(&mut self, are_on: bool) {
+        self.configuration.has_checks = are_on;
+    }
+
+    /// And here.
     pub fn set_edition(&mut self, year: Option<u16>) {
         if let Some(year) = year {
             self.configuration.edition = year;

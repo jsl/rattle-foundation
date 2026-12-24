@@ -7,7 +7,7 @@ use crate::request::Request;
 use crate::url::Url;
 use crate::{open_via, send, send_via, Error, Options};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
 fn options() -> Options {
@@ -386,10 +386,10 @@ fn send_without_a_proxy_never_sends_proxy_authorization() {
 
 #[test]
 fn send_via_with_a_proxy_that_is_not_there_is_a_connect_error() {
-    // Bind, note the port, close: nothing listens there.
+    // The local port of a connection held open: nothing listens there, and no other test is given it.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
+    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let address = held.local_addr().unwrap();
     let proxy = Proxy::new(&format!("127.0.0.1:{}", address.port())).unwrap();
     let request = get("http://example.com/");
     assert!(matches!(send_via(&request, Some(&proxy), &options()), Err(Error::Connect(_))));

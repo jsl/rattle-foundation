@@ -4,6 +4,7 @@ Every fake key here is glued together at run time, so this file itself holds no
 key shape for GitHub's push protection or for the gate to find.
 """
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,7 +87,7 @@ class History(unittest.TestCase):
         git(self.dir, "commit", "-qm", path)
 
     def run_gate(self, *args):
-        return subprocess.run(["python3", "-B", str(Path(N.__file__)), *args], cwd=self.dir,
+        return subprocess.run([sys.executable, "-B", str(Path(N.__file__)), *args], cwd=self.dir,
                               capture_output=True, text=True)
 
     def test_a_key_added_then_deleted_is_still_refused(self):
@@ -110,6 +111,20 @@ class History(unittest.TestCase):
         r = self.run_gate(self.base, "HEAD")
         self.assertEqual(r.returncode, 1)
         self.assertIn(".env  environment file", r.stdout)
+
+    def test_a_file_whose_name_git_quotes_is_still_read(self):
+        self.commit("d\u00e9ploiement.sh", f"CLOUDFLARE_API_TOKEN={CF}\n")
+        r = self.run_gate(self.base, "HEAD")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('ploiement.sh:1  secret assigned a literal', r.stdout)
+
+    def test_a_key_file_under_a_name_git_quotes_or_ends_with_a_tab_is_refused(self):
+        for path in ("cl\u00e9.pem", "my key.pem"):
+            base = git(self.dir, "rev-parse", "HEAD").strip()
+            self.commit(path, "x\n")
+            r = self.run_gate(base, "HEAD")
+            self.assertEqual(r.returncode, 1, path + r.stdout + r.stderr)
+            self.assertIn("key file", r.stdout)
 
     def test_staged_mode_reads_the_index(self):
         (self.dir / "k.txt").write_text(FAKE["AWS access key"] + "\n")

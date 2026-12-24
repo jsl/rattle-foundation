@@ -1,0 +1,16 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// The same in the items of a file.
+
+struct Fields {
+    a: u8
+    b: u8,
+}
+
+struct Unfinished
+fn next() {}
+
+fn in_a_parameter_list(a: u8,
+                       b: u8
+                       c: u8) {}

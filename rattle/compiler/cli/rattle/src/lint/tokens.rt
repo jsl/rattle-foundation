@@ -4,6 +4,7 @@
 //! A function's tokens, and what is around each.
 
 use super::levels::token_from;
+use super::page::Page;
 
 #[derive(Clone, Copy)]
 pub struct Token<'a> {
@@ -64,6 +65,23 @@ impl<'a> Tokens<'a> {
         self.all.get(index).copied()
     }
 
+    /// Which tokens are that name, raw or not. `page` has their text.
+    #[never_panics]
+    pub fn named(&self, page: &Page<'_>, name: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        if let (Some(first), Some(last)) = (self.all.first(), self.all.last()) {
+            for start in page.places_in(name, first.start, last.start.saturating_add(1)) {
+                if let Ok(index) = self.all.binary_search_by_key(start, |it| it.start)
+                    && bare(self.text(index)) == name
+                    && found.last() != Some(&index)
+                {
+                    found.push(index);
+                }
+            }
+        }
+        found
+    }
+
     /// It is empty where there is no token.
     #[never_panics]
     pub fn text(&self, index: usize) -> &'a str {
@@ -107,6 +125,11 @@ pub fn is_name(text: &str) -> bool {
         && !text.ends_with('"')
         && !text.ends_with('#')
         && !text.ends_with('\'')
+}
+
+#[never_panics]
+pub fn bare(text: &str) -> &str {
+    text.strip_prefix("r#").unwrap_or(text)
 }
 
 #[never_panics]

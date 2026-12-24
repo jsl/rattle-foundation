@@ -1,3 +1,5 @@
+<!-- Modified by the Open Rattle contributors, 2026. -->
+
 # The Rust dialect
 
 In a module that has `#![dialect(Rust)]`, integer overflow, division by zero, a shift that is out of range and a bad index all panic, and a panic aborts. A cast between integers truncates, and one from a float to an integer saturates. A float may be a NaN, and types are dropped with no `derive`. The module's submodules are in the dialect too, unless one says `#![dialect(Rattle)]`.
@@ -94,7 +96,7 @@ Rattle's `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` have laws. In the dia
 
 In either dialect, a call takes the first method that fits, by Rattle's types and Rattle's library. That may not be the one that you expect, and nothing warns of it yet. A verdict is about the method that runs. To be sure of one, call it through its trait, as `Trait::name(&value)`.
 
-- **The library's extra methods come before your trait's,** as `try_push` on a `Vec` and `close` on a `File` do. One of a library trait, such as `call`, can make yours ambiguous. So can `is` and the three downcasts on a `dyn Error`, and `error_outline` on any error. On a `Box<dyn Error>`, `downcast_mut` comes before a `&self` method of that name from your impl for any `T: Error + ?Sized`. A few, such as `destroy_empty`, have a `requires`, which only a proof checks.
+- **The library's extra methods come before your trait's,** as `try_push` on a `Vec` and `close` on a `File` do. ([`try_push_lookup`](try_push_lookup/src/main.rt)) One of a library trait, such as `call`, can make yours ambiguous. So can `is` and the three downcasts on a `dyn Error`, and `error_outline` on any error. On a `Box<dyn Error>`, `downcast_mut` comes before a `&self` method of that name from your impl for any `T: Error + ?Sized`. A few, such as `destroy_empty`, have a `requires`, which only a proof checks.
 - **A reference is `Drop`,** so calling your own `fn drop(self)` through one finds `Drop::drop`, and is refused.
 - **Where the library lacks a rare method,** your trait's method of that name runs. ([`missing_method_lookup`](missing_method_lookup/src/main.rt))
 - **Where it lacks a usual impl,** lookup passes over an impl that needs it. For example, a `String` isn't `Deref` or `Index<RangeFull>`.
@@ -274,6 +276,8 @@ Moving a field out of a `Box` moves the others to the stack and frees the box, s
 A `Display` impl's `fmt` is gathered whole before your own `fmt::Write` sees it, as one piece. So a writer that caps its output can't stop that impl, and endless or huge text fills memory. One that acts on each write, as an indenter does, gives other output.
 
 Each use of a constant that isn't a scalar, and has no loop or call, runs its body. So a long chain of them, where each names the one before twice or more, can take exponential time to run.
+
+`{:?}` of a `PhantomData<T>` is only `PhantomData`, where rustc writes `T`'s name after it, as in `PhantomData<u8>`. So a derived `Debug` of a type that holds one differs too. ([`phantom_data_text`](phantom_data_text/src/main.rs))
 
 `#[track_caller]` does nothing on an `unsafe`, `async`, `asm` or `extern` function, or on a trait's or its impl's method outside the library. If a macro calls a function that has it by a name that it was passed, the location is that name's, and not the macro call's.
 

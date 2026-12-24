@@ -448,7 +448,7 @@ class Index(unittest.TestCase):
                          "name-confusable")
 
     def test_a_new_name_of_the_wrong_form_is_refused(self):
-        for name in ("Tokio-util", "-tokio", "_tokio", "tokio\n", "a-b" * 20):
+        for name in ("Tokio-util", "-tokio", "_tokio", "tokio\n", "a-b" * 22):
             self.assertEqual(self.refusal(cargo_rattle.check_new_name, name, [], []), "name-form", name)
 
     def test_a_dashed_package_has_crates_with_underscores(self):

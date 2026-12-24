@@ -15,7 +15,7 @@
 // made only when there is a `python.exe` to fall back to. One outside `WindowsApps` is known by its name,
 // with nothing started. If there is none, the one in `WindowsApps` is started to see whether it is a Python,
 // and `py` is probed only if it is. Only an exit code of 0 counts as a pass (a crash ends with a negative
-// code). Python's own Ctrl+C handling does the work, so this program ignores Ctrl+C and waits.
+// code). Python's own Ctrl+C handling does the work, so this program answers Ctrl+C with nothing and waits.
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -30,18 +30,24 @@ mod console {
         ) -> i32;
     }
 
-    /// A null handler with `add` set makes this process ignore Ctrl+C (CTRL_C_EVENT); the child gets it.
-    pub fn ignore_ctrl_c() {
-        // (address: none is taken; a null function pointer is the documented way to ignore Ctrl+C)
+    /// Ctrl+C (CTRL_C_EVENT, 0) is dealt with here, by nothing; any other event goes on to Windows' own handler.
+    unsafe extern "system" fn stay(event: u32) -> i32 {
+        (event == 0) as i32
+    }
+
+    /// Makes this process outlive Ctrl+C. It has to be a handler of our own: a null one makes the process ignore
+    /// Ctrl+C, and that is inherited, so Python, the compiler and your program would ignore it as well.
+    pub fn outlive_ctrl_c() {
+        // (address: of `stay`, which Windows calls while this process lives)
         unsafe {
-            SetConsoleCtrlHandler(None, 1);
+            SetConsoleCtrlHandler(Some(stay), 1);
         }
     }
 }
 
 #[cfg(not(windows))]
 mod console {
-    pub fn ignore_ctrl_c() {}
+    pub fn outlive_ctrl_c() {}
 }
 
 fn is_store_folder(file: &Path) -> bool {
@@ -132,7 +138,7 @@ fn main() {
         eprintln!("cargo-rattle: this needs Python 3.11 or later, and there is none on PATH. Install it from https://www.python.org/downloads/ (tick \"Add python.exe to PATH\"), or unpack Python into the folder `python` beside cargo-rattle.exe.");
         exit(1)
     };
-    console::ignore_ctrl_c();
+    console::outlive_ctrl_c();
     let status = Command::new(&python)
         .args(first)
         .arg(&script)

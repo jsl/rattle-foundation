@@ -93,10 +93,19 @@ def script_steps():
     add("tests-release", "scripts", "unit tests of the release scoreboard", PY + ["-m", "unittest", "discover", "-s", "tools/release", "-p", "test_*.py"])
     add("tests-proofs", "scripts", "unit tests of the proof tools", PY + ["-m", "unittest", "discover", "-s", "tools/proofs", "-p", "test_*.py"])
     add("tests-fuzz", "scripts", "unit tests of the random program fuzzer", PY + ["-m", "unittest", "discover", "-s", "tools/fuzz", "-p", "test_*.py"])
+    add("tests-packages", "scripts", "unit tests of the package runner and the weekly summary",
+        PY + ["-m", "unittest", "discover", "-s", "tools/packages", "-p", "test_*.py"])
+    add("tests-library", "scripts", "unit tests of the comparison with Rust's library", PY + ["-m", "unittest", "discover", "-s", "tools/library", "-p", "test_*.py"])
     add("tests-cargo-rattle", "scripts", "unit tests of cargo-rattle",
         PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests", "-p", "test_*.py"])
     add("tests-learn", "scripts", "ten small proofs: the pages are true (and the proofs too, with a compiler)",
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/learn", "-p", "test_*.py"])
+
+    add("tests-rust-bench", "scripts", "unit tests of the comparison with Rust",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/rust", "-p", "test_*.py"])
+
+    add("tests-from-rust", "scripts", "a Rust program that calls a proved Rattle function: the page is true (and the example too, with a compiler)",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/examples/from-rust", "-p", "test_*.py"])
     add("tests-antt-bench", "scripts", "unit tests of AnTT's proof benchmark",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench/proofs", "-p", "test_*.py"])
     add("tests-windows-std", "scripts", "unit tests of the comparison with Rust on Windows",

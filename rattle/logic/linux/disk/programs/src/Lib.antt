@@ -1,0 +1,9 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The calls that crates of `stack/` make, written out by hand from their Rust, and what a crash
+-- leaves of them. These are proofs of the transcripts, and not of the Rust source.
+
+pub mod Store
+pub mod Log
+pub mod Replay

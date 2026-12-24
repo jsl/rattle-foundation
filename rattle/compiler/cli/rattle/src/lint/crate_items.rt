@@ -6,7 +6,7 @@
 use super::imports::names_in;
 use super::page::{Entry, Page, Place};
 use base::ItemId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syntax::{Function, Ident, Item, ItemKind, Type, TypeKind};
 
 #[derive(Drop)]
@@ -19,7 +19,14 @@ pub struct CrateItems<'a> {
     imports: HashMap<ItemId, Vec<&'a str>>,
     /// Those of a type, by its name and theirs.
     methods: HashMap<(&'a str, &'a str), Vec<Item<'a>>>,
-    named: HashMap<&'a str, Vec<Item<'a>>>,
+    /// The names of all of them, wherever they are.
+    pub names: HashSet<&'a str>,
+    /// Those of the traits and the named impls, which work without being named.
+    pub works_unnamed: HashSet<&'a str>,
+    /// Whether it has a `Result` that is no alias.
+    pub has_own_result: bool,
+    /// Each `macro_rules!`, with its page's index.
+    pub rules: Vec<(usize, Item<'a>)>,
 }
 
 impl<'a> CrateItems<'a> {
@@ -32,9 +39,12 @@ impl<'a> CrateItems<'a> {
             functions: HashMap::new(),
             imports: HashMap::new(),
             methods: HashMap::new(),
-            named: HashMap::new(),
+            names: HashSet::new(),
+            works_unnamed: HashSet::new(),
+            has_own_result: false,
+            rules: Vec::new(),
         };
-        for page in pages {
+        for (position, page) in pages.iter().enumerate() {
             for &Entry { item, place, module, owner } in &page.items {
                 if let ItemKind::Use(import) = item.kind() {
                     for (path, name, _) in names_in(import) {
@@ -45,7 +55,13 @@ impl<'a> CrateItems<'a> {
                     continue;
                 };
                 let name = name.bare();
-                all.named.entry(name).or_default().push(item);
+                all.names.insert(name);
+                if matches!(item.kind(), ItemKind::Trait(_) | ItemKind::Impl(_)) {
+                    all.works_unnamed.insert(name);
+                }
+                if name == "Result" && !matches!(item.kind(), ItemKind::TypeAlias { .. }) {
+                    all.has_own_result = true;
+                }
                 match (item.kind(), place) {
                     (ItemKind::Module { .. }, _) => {
                         all.parents.insert(module.child(name), module);
@@ -58,6 +74,7 @@ impl<'a> CrateItems<'a> {
                             all.methods.entry((owner, name)).or_default().push(item);
                         }
                     }
+                    (ItemKind::MacroRules { .. }, _) => all.rules.push((position, item)),
                     _ => {}
                 }
             }
@@ -80,12 +97,6 @@ impl<'a> CrateItems<'a> {
             }
         }
         false
-    }
-
-    /// The crate's items with that name, wherever they are.
-    #[never_panics]
-    pub fn named(&self, name: &str) -> &[Item<'a>] {
-        self.named.get(name).map_or(&[], |all| all.as_slice())
     }
 
     /// The functions that a path in `module` means, if only the crate's modules and imports lead there.

@@ -32,7 +32,8 @@ function Test-Program([string]$Name, [string]$Expected, [string]$Built) {
     for ($i = 0; $i -lt $total; $i++) {
         $a = if ($i -lt $want.Length) { $want[$i] } else { '<missing>' }
         $b = if ($i -lt $got.Length) { $got[$i] } else { '<missing>' }
-        if ($a -ceq $b) { $same++ } else { Write-Host "$Expected line $($i + 1)`n  expected: $a`n  printed:  $b" }
+        # (`-ceq` leaves out U+FFFD and zero characters, so `x` and U+FFFD would be `x`)
+        if ([string]::Equals($a, $b, 'Ordinal')) { $same++ } else { Write-Host "$Expected line $($i + 1)`n  expected: $a`n  printed:  $b" }
     }
     if ($run.ExitCode -ne 0) { Write-Host "exit code $($run.ExitCode); standard error:"; Get-Content "$work\$Name.err" | Select-Object -First 5 | Write-Host }
     Write-Host "${Name}: $same of $total lines as in $Expected"

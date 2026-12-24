@@ -159,6 +159,8 @@ fn syntax_error(error: syntax::Error) -> String {
 
     String::from(match error {
         Error::Expected(kind) => return format!("expected {}", token_name(kind)),
+        Error::ExpectedEither(first, second) =>
+            return format!("expected {} or {}", token_name(first), token_name(second)),
         Error::ExpectedExpression => "expected an expression",
         Error::ExpectedFinally => "expected `finally`",
         Error::ExpectedGroup => "expected a pair of brackets",

@@ -72,7 +72,8 @@ class ProjectLinkTests(unittest.TestCase):
 
     def digest_of_sources(self):
         project = cargo_rattle.load_project(mock.Mock(
-            manifest_path=str(self.prog / "Rattle.json"), locked=False))
+            manifest_path=str(self.prog / "Rattle.json"), locked=False,
+            features=[], all_features=False, no_default_features=False))
         return cargo_rattle.source_digest(project, ["app"])
 
     def test_a_source_that_leads_out_of_the_package_stops_a_build(self):

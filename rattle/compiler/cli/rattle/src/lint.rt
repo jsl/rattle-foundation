@@ -73,11 +73,13 @@ pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
             let span = entry.item.span();
             if let Some(tokens) = Tokens::within(page.text, start_of(span), end_of(span)) {
                 add_unused_mut(page, &tokens, &mut findings);
-                add_unused_results(entry, &tokens, &items, &mut findings);
+                add_unused_results(page, entry, &tokens, &items, &mut findings);
             }
         }
         findings.sort_by_key(|it| it.span.start());
 
+        let module = page.module;
+        let mut excerpts = render::Excerpts::new(module.path(), module.source());
         for it in &findings {
             let settings = page.settings_at(start_of(it.span));
             let label = match level_of(it.lint, &settings) {
@@ -92,8 +94,7 @@ pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
                 }
             };
             report.push_str(&format!("{label}: {} [{}]\n", it.message, it.lint.name()));
-            let module = page.module;
-            report.push_str(&render::excerpt(module.path(), module.source(), it.span, None));
+            report.push_str(&excerpts.next(it.span));
             report.push('\n');
         }
     }

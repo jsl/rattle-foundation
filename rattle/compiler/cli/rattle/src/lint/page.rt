@@ -16,8 +16,8 @@ pub struct Page<'a> {
     pub items: Vec<Entry<'a>>,
     /// It still has the attributes that the compiler erases.
     pub text: &'a str,
-    /// Where the token with each word starts. A word may be a string's or a contract's, and none is a
-    /// comment's.
+    /// Where the token with each word starts, in the text's order. A word may be a string's or a
+    /// contract's, and none is a comment's.
     words: HashMap<&'a str, Vec<usize>>,
     /// Each is inside another or beside it, and an outer one comes first.
     regions: Vec<Region>,
@@ -155,16 +155,23 @@ impl<'a> Page<'a> {
 
     #[never_panics]
     pub fn count_in(&self, word: &str, span: Span) -> usize {
+        self.places_in(word, start_of(span), end_of(span)).len()
+    }
+
+    /// Where the tokens with that word start, from `start` to `end`.
+    #[never_panics]
+    pub fn places_in(&self, word: &str, start: usize, end: usize) -> &[usize] {
         let Some(all) = self.words.get(word) else {
-            return 0;
+            return &[];
         };
-        all.iter().filter(|&&at| start_of(span) <= at && at < end_of(span)).count()
+        let (first, last) = (all.partition_point(|&at| at < start), all.partition_point(|&at| at < end));
+        all.get(first..last).unwrap_or(&[])
     }
 
     /// Whether the word is what the file has there.
     #[never_panics]
     pub fn has_at(&self, word: &str, position: usize) -> bool {
-        self.words.get(word).is_some_and(|all| all.contains(&position))
+        self.words.get(word).is_some_and(|all| all.binary_search(&position).is_ok())
     }
 }
 

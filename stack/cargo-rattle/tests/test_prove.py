@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_build import Base, make_compiler, write
-from test_cargo_rattle import cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
 
 LIBRARY = ["core", "os", "access", "global", "alloc", "heap", "std"]
 LIB_DEPS = {"core": [], "os": ["core"], "global": ["core"], "access": ["core", "os"],
@@ -231,6 +231,157 @@ class Steps(ProveBase):
         self.assertTrue((pkg / "target" / "prove" / "bin" / "app").is_file())
 
 
+class ConstantsOfDependencies(ProveBase):
+    """A constant of a type that a crate below describes (`str`, `Option`) needs the codegen interface of
+    that crate in every step that runs the crate's constants: the contracts and the theorems, as in the
+    Bazel rules with `const_eval = True`. The steps that only check types and logic take none."""
+
+    def interfaces(self, i):
+        return [Path(w).name for w in self.exec.words(i, "--codegen-interface")]
+
+    def test_the_theorems_and_the_contracts_get_the_codegen_interfaces_of_the_kit_and_of_the_package(self):
+        pkg = self.package(self.work / "p", {
+            "app_a": ("lib", ["std"], {}), "app_b": ("lib", ["std", "app_a"], {})})
+        self.assertEqual(self.prove(pkg)[0], 0)
+        wanted = ["%s.rtc" % n for n in ["core", "std", "app_a"]]
+        seen = 0
+        for i, (command, _) in enumerate(self.exec.calls):
+            step = command[1]
+            if "app_b" not in command or step not in ("interface", "theorem", "contracts", "typing", "verdict"):
+                continue
+            if step in ("typing", "verdict"):
+                self.assertEqual(self.interfaces(i), [], step)
+                continue
+            self.assertEqual(self.interfaces(i), wanted, step)
+            interfaces = [Path(w).name for w in self.exec.words(i, "--interface")]
+            self.assertEqual(interfaces, [n[:-1] + "i" for n in wanted], step)  # one for each --interface
+            seen += 1
+        self.assertEqual(seen, 4)  # interface, the tests' theorem, contracts, theorem
+
+    def test_a_program_gets_them_in_both_of_its_theorems_and_in_its_bodies(self):
+        pkg = self.package(self.work / "p", {"app": ("bin", ["std"], {})})
+        self.assertEqual(self.prove(pkg)[0], 0)
+        for i, (command, _) in enumerate(self.exec.calls):
+            if command[1] in ("bodies", "theorem"):
+                self.assertEqual(self.interfaces(i), ["core.rtc", "std.rtc"], command[1])
+
+    def test_the_files_are_those_of_the_kit_whose_hashes_were_checked(self):
+        pkg = self.package(self.work / "p", {"sift": ("lib", ["std"], {})})
+        self.assertEqual(self.prove(pkg)[0], 0)
+        for path in self.exec.words(1, "--codegen-interface"):
+            self.assertTrue(Path(path).is_relative_to(self.kit / "prebuilt" / "library"), path)
+
+    def test_a_kit_without_the_codegen_interface_of_a_crate_is_refused(self):
+        (self.kit / "prebuilt/library/core/core.rtc").unlink()
+        got, out, err = self.prove(self.package(self.work / "p", {"sift": ("lib", ["std"], {})}))
+        self.assertNotEqual(got, 0)
+        self.assertNotIn("Proved", err)
+
+
+class LibraryAndProgram(ProveBase):
+    """A crate with src/lib.rt and src/main.rt, as in Cargo: the library is the crate, and the program is
+    the crate `NAME_main` above it. The specs and proofs of the folder are the library's."""
+
+    def both(self, files=None, extra=None):
+        pkg = self.package(self.work / "p", {"sift": ("lib", ["std"], files or {
+            "specs/Lib.antt": "-- the spec\n", "proofs/Lib.antt": "-- the proof\n"})})
+        write(pkg / "crates/sift/src/main.rt", "fn main() {}\n")
+        return pkg
+
+    def test_both_are_proved_the_library_first(self):
+        pkg = self.both()
+        status, out, err = self.prove(pkg)
+        self.assertEqual(status, 0, err)
+        self.assertIn("Proved `sift`, `sift_main`", err)
+        names = [Path(c[c.index("--output") + 1]).name for c, _ in self.exec.calls if c[1] == "interface"]
+        self.assertEqual(names, ["sift.rti", "sift_main.rti"])
+        self.assertTrue((pkg / "target/prove/bin/sift_main").is_file())
+
+    def test_the_program_names_the_library_and_has_none_of_its_specs_and_proofs(self):
+        pkg = self.both()
+        self.assertEqual(self.prove(pkg)[0], 0)
+        program = [i for i, (c, _) in enumerate(self.exec.calls) if "sift_main" in c and c[1] == "theorem"]
+        self.assertTrue(program)
+        for i in program:
+            self.assertIn("sift.rtc", [Path(w).name for w in self.exec.words(i, "--codegen-interface")])
+            self.assertEqual(self.exec.words(i, "--spec"), [])
+            # only the default tactic: no file of the library's proofs/
+            self.assertEqual([w.split("=")[0] for w in self.exec.words(i, "--antt")], ["Lib.antt"])
+            file = [w for w in self.exec.words(i, "--antt")][0].partition("=")[2]
+            self.assertEqual((self.work / "p" / file).read_text().strip() if not Path(file).is_absolute()
+                             else Path(file).read_text().strip(), cargo_rattle.DEFAULT_TACTIC)
+        # the library keeps its own
+        lib = [i for i, (c, _) in enumerate(self.exec.calls) if c[1] == "theorem" and "sift" in c and "sift_main" not in c]
+        self.assertTrue(any(self.exec.words(i, "--spec") for i in lib))
+
+    def test_the_program_does_not_need_the_library_to_name_its_folder_twice(self):
+        # the verdict of the program reads the library's theorem and the program's own
+        self.assertEqual(self.prove(self.both())[0], 0)
+        verdict = [c for c, _ in self.exec.calls if c[1] == "verdict"][0]
+        self.assertEqual([Path(w).name for w in verdict if w.endswith(".theorem") or w.endswith(".typing")][-2:],
+                         ["sift.typing", "sift_main.theorem"])
+
+    def test_a_program_that_fails_says_what_to_do_and_a_library_that_fails_does_not(self):
+        pkg = self.both()
+        real = self.exec.__call__
+
+        def fail_program(command, cwd, env, what):
+            if command[1] == "theorem" and "sift_main" in command:
+                return 1, "", "error: `specs.in_array` has no name here\n"
+            return real(command, cwd, env, what)
+        with mock.patch.object(cargo_rattle, "_prove_exec", fail_program):
+            got, out, err = self.prove(pkg)
+        self.assertEqual(got, 101)
+        self.assertIn("`sift_main` is the program of the package's library `sift`", err)
+        self.assertIn("give the program a crate of its own in Rattle.json", err)
+        self.assertNotIn("Proved", err)
+        self.exec.fail_on = "contracts"
+        got, out, err = self.prove(self.both())
+        self.assertEqual(got, 101)
+        self.assertNotIn("is the program of the package's library", err)
+
+    def test_the_programs_copy_has_the_default_tactic_and_what_it_read_is_watched(self):
+        # (found when a merge put the lines of `snapshot` in the wrong place: nothing failed but the file)
+        pkg = self.both()
+        self.assertEqual(self.prove(pkg)[0], 0)
+        copy = pkg / "target/prove/in/sift_main"
+        self.assertEqual((copy / "proofs/Lib.antt").read_text().strip(), cargo_rattle.DEFAULT_TACTIC)
+        self.assertEqual(sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()),
+                         ["proofs/Lib.antt", "src/lib.rt", "src/main.rt"])
+        # the library's copy has its own proofs, and not the generated line
+        self.assertEqual((pkg / "target/prove/in/sift/proofs/Lib.antt").read_text(), "-- the proof\n")
+
+    def test_a_change_of_main_while_the_proof_runs_is_refused(self):
+        pkg = self.both()
+        main = pkg / "crates/sift/src/main.rt"
+        self.exec.after = lambda number: main.write_text("fn main() { let _x = 1; }\n") if number == 1 else None
+        got, out, err = self.prove(pkg)
+        self.assertNotEqual(got, 0)
+        self.assertIn("changed while the proof ran", err)
+        self.assertNotIn("Proved", err)
+
+    def test_a_crate_that_is_already_called_like_the_program_is_refused(self):
+        pkg = self.both()
+        data = json.loads((pkg / "Rattle.json").read_text())
+        data["crates"]["sift_main"] = {"path": "crates/sift_main", "deps": ["std"]}
+        write(pkg / "crates/sift_main/src/lib.rt", "pub fn f() {}\n")
+        (pkg / "Rattle.json").write_text(json.dumps(data))
+        got, out, err = self.prove(pkg)
+        self.assertEqual(got, 1)
+        self.assertIn("the crate `sift_main`, and a crate of that name exists", err)
+
+    def test_the_settings_of_the_entry_belong_to_the_library_and_the_program_takes_only_the_time_ones(self):
+        pkg = self.both()
+        data = json.loads((pkg / "Rattle.json").read_text())
+        data["crates"]["sift"].update(large=True, threads=2, axioms=["Prim.Axiom.lem"])
+        (pkg / "Rattle.json").write_text(json.dumps(data))
+        self.prove_refused = Refusals.prove_refused.__get__(self)
+        got, out, err = self.prove(pkg)
+        self.assertEqual(got, 1)  # `axioms` is refused for the library, and is not handed to the program
+        self.assertIn("sets `axioms`", err)
+        self.assertIn("`sift`", err.split("sets `axioms`")[0][-40:])
+
+
 class Refusals(ProveBase):
     def prove_refused(self, pkg, text, status=1):
         got, out, err = self.prove(pkg)
@@ -255,7 +406,7 @@ class Refusals(ProveBase):
     def test_the_message_for_a_missing_kit_names_the_package_that_brings_it(self):
         (self.kit / "KIT.json").unlink()
         text = self.prove_refused(self.lib(), "no proof kit")
-        for words in ("`rattle-x86_64-linux.tar.gz`", "of a release", "`prove/`", "use the `cargo-rattle` and the `rattle` of that package"):
+        for words in ("`rattle-x86_64-linux.tar.xz`", "of a release", "`prove/`", "use the `cargo-rattle` and the `rattle` of that package"):
             self.assertIn(words, text)
 
     def test_a_file_that_differs_from_the_kit_is_refused(self):
@@ -307,11 +458,35 @@ class Refusals(ProveBase):
 
     def test_a_setting_that_prove_does_not_know_is_refused_before_any_step(self):
         for key, value in (("unproved", ["m"]), ("axioms", ["Prim.Axiom.lem"]), ("sliced", True),
-                           ("const_eval", True), ("test_deps", []), ("unproved_tests", [])):
+                           ("test_deps", []), ("unproved_tests", [])):
             with self.subTest(key):
                 self.exec.calls.clear()
                 self.prove_refused(self.lib(**{key: value}), "does not support yet")
                 self.assertEqual(self.exec.calls, [])
+
+    def test_const_eval_is_taken_as_a_boolean_and_nothing_else(self):
+        for value in (True, False):
+            with self.subTest(value):
+                self.assertEqual(self.prove(self.lib(const_eval=value))[0], 0)
+        for value in ("yes", 1, None):
+            with self.subTest(value):
+                self.prove_refused(self.lib(const_eval=value), "has to be a boolean")
+
+    def test_a_constant_that_nothing_describes_says_what_to_do_in_the_words_of_cargo_rattle(self):
+        self.exec.fail_on = "theorem"
+        self.exec.say_on = None
+        text = ("error: the codegen interfaces don't describe `core::str::RefStr`, so one is out of date, "
+                "or a constant needs it and the crate's rule lacks `const_eval = True`\n")
+        real = self.exec.__call__
+
+        def say(command, cwd, env, what):
+            if command[1] == "theorem":
+                return 1, "", text
+            return real(command, cwd, env, what)
+        with mock.patch.object(cargo_rattle, "_prove_exec", say):
+            err = self.prove_refused(self.lib(), "nothing is proved", status=101)
+        self.assertIn("`core::str::RefStr` is in none of them", err)
+        self.assertIn("`deps` of this crate in Rattle.json", err)
 
     def test_settings_that_change_only_time_are_allowed(self):
         self.assertEqual(self.prove(self.lib(large=True, threads=4, proof_megabytes=9000))[0], 0)
@@ -649,14 +824,17 @@ class Packer(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_a_step_of_a_crate_that_is_not_proved_is_refused(self):
-        def not_proved():
-            query = self.root / "aquery.json"
-            data = json.loads(query.read_text())
-            data["actions"][0]["arguments"].append("--lossy-casts")
-            query.write_text(json.dumps(data))
-        done, out = self.pack(before=not_proved)
-        self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("holds only the results of proved crates", done.stderr)
+        for word in ("--lossy-casts", "--checks", "--unproved"):
+            with self.subTest(word):
+                def not_proved():
+                    query = self.root / "aquery.json"
+                    data = json.loads(query.read_text())
+                    data["actions"][0]["arguments"].append(word)
+                    query.write_text(json.dumps(data))
+                done, out = self.pack(before=not_proved)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("holds only the results of proved crates", done.stderr)
+                self.assertIn(word, done.stderr)
 
     def test_a_recipe_without_a_crate_of_the_library_is_refused(self):
         done, out = self.pack(leave_out="heap")
@@ -669,12 +847,13 @@ class Controls(ProveBase):
 
     def test_without_the_hash_check_a_changed_file_would_get_a_yes(self):
         (self.kit / "prebuilt/library/core/core.contracts").write_bytes(b"changed")
-        with mock.patch.object(cargo_rattle.Kit, "verify", lambda self, say_to=None: None):
+        with mock.patch.object(cargo_rattle.Kit, "verify", lambda self, say_to=None, facts=None: None):
             got, out, err = self.run_in(self.work, "prove", "--compiler", str(self.compiler))
         # no package here: the point is that verify() is what stands between the file and the steps
         self.assertTrue(got != 0 or "Proved" not in err)
         pkg = self.package(self.work / "q", {"sift": ("lib", ["std"], {})})
-        with mock.patch.object(cargo_rattle.Kit, "verify", lambda self, say_to=None: None):
+        with mock.patch.object(cargo_rattle.Kit, "verify", lambda self, say_to=None, facts=None: None), \
+                mock.patch.object(cargo_rattle.Kit, "still_whole", lambda self: True):
             got, out, err = self.prove(pkg)
         self.assertEqual(got, 0)
         self.assertIn("Proved", err)  # the planted fault is a yes: so the real tests above need the check
@@ -691,6 +870,16 @@ class Controls(ProveBase):
             got, out, err = self.prove(pkg)
         self.assertEqual(got, 0)
         self.assertIn("Proved", err)
+
+
+class ConstantControls(ProveBase):
+    def test_with_the_old_words_the_theorem_of_the_tests_would_have_no_codegen_interface(self):
+        pkg = self.package(self.work / "p", {"sift": ("lib", ["std"], {})})
+        real = cargo_rattle.Prove.interface_words
+        with mock.patch.object(cargo_rattle.Prove, "interface_words",
+                               lambda self, item, codegen: real(self, item, False)):
+            self.assertEqual(self.prove(pkg)[0], 0)
+        self.assertEqual(self.exec.words(1, "--codegen-interface"), [])  # the planted fault: the test above fails
 
 
 class HardeningControls(ProveBase):
@@ -728,6 +917,100 @@ class Real(unittest.TestCase):
     def test_the_proof_kit_of_the_package_is_whole(self):
         compiler = cargo_rattle._named_compiler(os.environ["RATTLE_COMPILER"], "$RATTLE_COMPILER")
         cargo_rattle.Kit.load(compiler)
+
+
+REAL = unittest.skipUnless(os.environ.get("RATTLE_COMPILER") and
+                           (Path(os.environ.get("RATTLE_COMPILER", ".")) / "prove" / "KIT.json").is_file(),
+                           "needs $RATTLE_COMPILER, a compiler package with a prove/ folder")
+
+# A constant of a struct with a `&'static str` and an `Option<&'static str>`, used by a contract.
+CONSTANT = '#![targets("x86_64-linux")]\n#![total]\n\npub struct Spec {\n    pub name: &\'static str,\n    pub help: Option<&\'static str>,\n}\n\nconst S: Spec = Spec { name: "sub", help: None };\n\npub fn sub_len() -> usize\n    panics_only_if { ⊥ }\n    ensures { result ≡ 3 }\n{\n    let s: &Spec = &S;\n    s.name.len()\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn it_is_three()\n        panics_only_if { ⊥ }\n    {\n        assert!(sub_len() == 3);\n    }\n}\n'
+TACTIC = "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
+
+
+@REAL
+class RealConstants(unittest.TestCase):
+    """With the real compiler and its proof kit: a constant of a type from the standard library (`str`,
+    `Option`) is proved on its value, and a contract that the value does not meet is refused."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.work = Path(self.dir.name)
+
+    def package(self, text, name="mini"):
+        folder = self.work / name
+        write(folder / "Rattle.json", json.dumps({"name": name, "version": "0.1.0", "crates": {
+            name: {"path": ".", "deps": ["std"]}}}))
+        write(folder / "src/lib.rt", text)
+        write(folder / "proofs/Lib.antt", TACTIC)
+        return folder
+
+    def prove(self, folder):
+        with _cwd(folder):
+            return run_cargo_rattle("prove", "--compiler", os.environ["RATTLE_COMPILER"])
+
+    def test_a_constant_with_a_str_and_an_option_is_proved_on_its_value(self):
+        got, out, err = self.prove(self.package(CONSTANT))
+        self.assertEqual(got, 0, err)
+        self.assertIn("Proved `mini`", err)
+
+    def test_a_contract_that_the_value_does_not_meet_is_refused(self):
+        got, out, err = self.prove(self.package(CONSTANT.replace("== 3", "== 4").replace("result \u2261 3", "result \u2261 4")))
+        self.assertNotEqual(got, 0)
+        self.assertNotIn("Proved", err)
+        self.assertIn("has goals that its tactic doesn't prove", err)
+
+    def test_the_constant_of_a_test_module_is_proved(self):
+        text = (Path(__file__).parent / "fixtures" / "const-test.rt").read_text(encoding="utf-8")
+        got, out, err = self.prove(self.package(text))
+        self.assertEqual(got, 0, err)
+
+
+LIB_SOURCE = """#![targets("x86_64-linux")]
+#![total]
+
+pub fn one() -> usize
+    panics_only_if { \u22a5 }
+    ensures { result \u2261 %d }
+{
+    1
+}
+"""
+PROGRAM = """#![targets("x86_64-linux")]
+
+use mini::one;
+
+fn main() {
+    let _n: usize = one();
+}
+"""
+
+
+@REAL
+class RealLibraryAndProgram(RealConstants):
+    """A package with src/lib.rt and src/main.rt: both are proved, the program above the library."""
+
+    def both(self, ensures):
+        folder = self.package(LIB_SOURCE % ensures)
+        write(folder / "src/main.rt", PROGRAM)
+        return folder
+
+    def test_the_library_and_the_program_are_proved(self):
+        folder = self.both(1)
+        got, out, err = self.prove(folder)
+        self.assertEqual(got, 0, err)
+        self.assertIn("Proved `mini`, `mini_main`", err)
+        self.assertTrue((folder / "target/prove/bin/mini_main").is_file())
+
+    def test_a_library_that_does_not_meet_its_contract_is_refused_with_its_program_there(self):
+        got, out, err = self.prove(self.both(2))
+        self.assertNotEqual(got, 0)
+        self.assertNotIn("Proved", err)
+
+    test_a_constant_with_a_str_and_an_option_is_proved_on_its_value = None
+    test_a_contract_that_the_value_does_not_meet_is_refused = None
+    test_the_constant_of_a_test_module_is_proved = None
 
 
 if __name__ == "__main__":

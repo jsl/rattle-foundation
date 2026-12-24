@@ -18,6 +18,7 @@ $ cargo rattle remove NAME...    # take dependencies out of Rattle.json, as carg
 $ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name
 $ cargo rattle proof-status     # render the verdict table: what proved what
 $ cargo rattle status           # list each function: proved, unproved, no contract, or foreign and assumed
+$ cargo rattle contracts        # each function's signature and contract (--message-format json for tools)
 $ cargo rattle metadata [FOLDER] # the package and its dependencies, as JSON
 $ cargo rattle tree [FOLDER]     # print the dependency graph, as cargo tree does
 $ cargo rattle lock [FOLDER]     # write Rattle.lock.json; --locked checks that it is current
@@ -30,10 +31,12 @@ $ cargo rattle publish [FOLDER] # check a package against the index's rules; pri
 $ cargo rattle yank NAME VERSION REASON   # the entry that yanks a version (or --undo)
 $ cargo rattle install --path DIR  # build a program of a Bazel module; put it in ROOT/bin
 $ cargo rattle uninstall NAME      # remove a program that install put there
-$ cargo rattle toolchain install|link|list|default|show|which|uninstall   # keep several compilers, choose one
+$ cargo rattle guide [--agents]       # print the guide for coding agents; --agents writes AGENTS.md into a package
+$ cargo rattle doctor [--quick]     # say what is missing for building, running and proving; --json for tools
+$ cargo rattle toolchain install|update|link|list|default|show|which|uninstall   # keep several compilers, choose one
 ```
 
-Short names for commands, and other indexes than the public one, go in
+Short names for commands, and the choice of an index, go in
 [`.rattle/config.toml`](#settings).
 
 New to packages? [GUIDE.md](GUIDE.md) goes from an empty folder to a published package, in order. This page is the reference. New to proofs? [Your first proof](../../rattle/docs/FIRST-PROOF.md) goes from the download to a proved function in fifteen minutes. To go from a downloaded compiler to a running program, read [Start a program](#start-a-program).
@@ -78,7 +81,7 @@ Cargo itself is not needed for `cargo-rattle new hello`, only for `cargo rattle 
 `new`, `init`, `build`, `run`, `check` and `clean` need no Bazel and no checkout of this
 repository. They need the compiler as a package that anyone can download: a folder with `rattle`
 (`rattle.exe` on Windows) and `std/`, the standard library already compiled
-(`rattle/bootstrap/release.sh` makes them; the packages are `rattle-x86_64-linux.tar.xz` and
+(the release page has them as `rattle-x86_64-linux.tar.xz` and
 `rattle-x86_64-windows.zip`). Unpack it anywhere and:
 
 ```console
@@ -93,7 +96,7 @@ note: nothing was proved, so the program comes with no guarantee.
 Hello, Rattle! Twice 21 is 42.
 ```
 
-`new` writes four files and nothing else: `Rattle.json`, `src/main.rt` (a function `double` with a
+`new` writes four files and the notes for coding agents (below), and nothing else: `Rattle.json`, `src/main.rt` (a function `double` with a
 contract, and a `main` that calls it and is marked `#[unconfined]`, because it prints), `proofs/Lib.antt`
 (the line that turns on the default tactic) and `.gitignore` (`/target`). With those, `cargo rattle prove`
 ends in `Proved` at once ([Prove a package](#prove-a-package)). `new PATH --lib` writes
@@ -101,6 +104,17 @@ ends in `Proved` at once ([Prove a package](#prove-a-package)). `new PATH --lib`
 are there (it writes `proofs/Lib.antt` only where it also writes the source, and never over a `proofs/` that exists): without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib.rs` makes a
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters, digits, `-` and `_`, starting with a letter (`--name` gives one
 when the folder's name is not). The crate of `my-app` is `my_app`, as in Cargo.
+
+**For coding agents.** `new` and `init` also write `AGENTS.md` (what Rattle is, the loop `check`, `prove`, `status`,
+the three mistakes that everybody makes, and the rule not to weaken a contract to get a `Proved`), and `CLAUDE.md`
+and `GEMINI.md`, which hold one line that imports it, because Claude Code and Gemini CLI do not all read `AGENTS.md`
+([checked in December 2026](https://agents.md): Codex, Cursor, Copilot and Windsurf read it, Aider only with
+`--read AGENTS.md`). The line `Wrote ... for coding agents` says so, and `--no-agents` leaves the files out. The notes
+send the agent to `cargo rattle guide`, which prints the full guide ([for-agents/GUIDE.md](for-agents/GUIDE.md)): the
+files of a package, the loop, how a contract sees values, the usual messages, and two examples that a test builds and
+proves. In a package that exists, `cargo rattle guide --agents [PATH]` writes the same three files, and never over one
+that is there. The package of the compiler does not hold the repository's skills, so the guide is part of `cargo-rattle`
+itself.
 
 **Which compiler.** In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`
 (the same variable that `test --doc` and `bench` read), the `rattle` on `PATH` (with `std/` beside it,
@@ -138,7 +152,7 @@ checks the archive's `sha256` against the entry and the folder against the archi
 unpacks again what differs (`--offline` forbids to fetch). The same goes for `target/debug`, `target/release`
 and their `.fingerprint` folders: a link or a pipe in them, which a cloned project can ship, is removed before the
 build (the link, never what it leads to), so no output of the compiler is written through it and no read of it
-never ends. A download is made as `add` makes one: at most 32 MiB, one minute, https all the way. Bazel
+never ends. A download is made as `add` makes one: at most 32 MiB, https all the way, and given up when it brings less than 60 KB in a minute. Bazel
 refuses a manifest that has both `crates` and `packages`, so a package that uses `packages` this way is
 built here and not by `rattle_binary`; Bazel and these commands do not read each other's files.
 
@@ -173,6 +187,15 @@ itself, and what it leads to is left alone. These are the person's own choice an
 folder named with `--target-dir` (or `vendor --out`, `new`, `init`, `pack`'s output and the `install` root), since the person
 named it. `test` and `install` have no target folder.
 
+**A library as a shared object.** `build --lib --shared` also links each library into `target/debug/libNAME.so`
+(`target/release` with `--release`), which a C or Rust program can load, as `rattle_exports` and `rattle_join`
+do under Bazel: `imports`, the C compiler with `-shared -fPIC -Wl,-z,nodelete` and `-lc`, then `link --unproved --image`.
+It needs a C compiler and Linux. The library marks a `#[global_allocator]` if it uses `std`'s heap. No verdict covers
+the file, and the build says so. No contract is checked when other code calls it: as in every build with no proof, the
+library's code checks each index, sum, division and shift as it runs, and a check that fails ends the whole process;
+with `--unchecked` such a call reads or writes other memory. A pointer that the caller gives is trusted in both. See
+[`rattle/examples/from-rust`](../../rattle/examples/from-rust/README.md), which calls one from a Cargo project.
+
 **A program that calls the C library** (an `unsafe extern "C"` block, as `getpid` or `__errno_location`)
 cannot be linked by the compiler alone: it needs an image, a program with the C library in it, which the
 Bazel rules make with the system's linker. `build` and `run` do the same steps when `cc`, `gcc` or
@@ -197,6 +220,8 @@ it lacks here is the proofs of the library and the logic (`rattle theorem` stops
 --logic-hashes`), and a package has no mark that says so, so there is nothing to test for. A proved
 build is the Bazel route (`rattle_binary`, `bazel build`).
 
+A build with no proof is not a build with no checks: each index, sum, division and shift is checked as the program runs, as in Rust's debug build, and `--unchecked` leaves those checks out (the standard library's own code is never checked). A program that stops with a signal after such a build used `--unchecked`, `unsafe` or foreign code, or ran out of stack.
+
 **A program with no `main`.** The compiler decides whether a program has a `main`; `cargo-rattle` refuses nothing for it. When `build`,
 `run` or `prove` ends with the compiler's own sentence that `main` is missing ("must be defined in the crate's root", or "doesn't export
 `main-claim`"), and the program's root file has no `fn main` anywhere in its text, two lines follow it: that the program has no `fn main()`,
@@ -211,12 +236,153 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-Not yet: other C libraries and C sources for a program that calls foreign code, `remove` and `fix`, `--features`, `test_deps`, workspaces for `build`, a build of a program
-and a library in one crate, a cache across crates (each build compiles the crates below the program
+**Features.** A manifest may declare `features` (including `"default"`), mark an entry of
+`packages` or `requires` as `"optional": true`, and ask for features of a dependency with
+`"features": [...]` and `"default_features": false`. A feature entry lists other features of the
+same package, `"dep:PKG"` for an optional dependency, `"PKG/FEAT"` to enable a dependency's
+feature (activating it if optional), or `"PKG?/FEAT"` for a weak dependency feature. An optional
+dependency gets an implicit feature of its own name unless a feature references `"dep:PKG"`.
+`build`, `run`, `check`, `prove` and `test --doc` take `--features` (`-F`, comma or space
+separated, repeatable), `--no-default-features` and `--all-features`; `test` without `--doc`
+refuses them because Bazel `rattle_test` targets fix `crate_features` in `BUILD.bazel`. When two
+packages ask for different features of a third, the third gets their union, as in Cargo. An
+unknown feature is an error that names it. Enabled features are passed to the compiler as
+`--feature CRATE/NAME`, and `prove` prints which features its answer is about (since another
+feature set is another program). A feature selects optional dependencies and `cfg(feature = "NAME")`
+in `.rs` files only: `.rt` files take only `cfg(test)`, and adding `cfg(feature)` to `.rt` files
+would change the language and needs an RFC.
+
+Not yet: other C libraries and C sources for a program that calls foreign code, `remove` and `fix`, `test_deps`, workspaces for `build`, a cache across crates (each build compiles the crates below the program
 again; for a small program that is 0.3 seconds), and a dependency's `requires`.
+
+A package with both `src/lib` and `src/main` is two crates, as in Cargo: the library `NAME`, and the program `NAME_main`
+above it, which reads the same `src/` ([GUIDE.md](GUIDE.md) says what each command does with it).
 
 A package is a `.zip` of source files with a manifest, `Rattle.json`, at the
 root of its one top folder. Nothing in it runs when it is fetched.
+
+## Try
+
+`cargo rattle try [FOLDER]` answers "how much of my own Rust project builds with Rattle, and what is in the way?"
+It reads `Cargo.toml` (a package, or the members of a workspace), and for each library and program makes a copy
+in `target/rattle-try` (`--target-dir` names another place) and runs the compiler's `interface`, `bodies` and
+`object` steps on it, in the Rust dialect. Your project is not changed. Nothing is fetched, no `build.rs` and no
+macro of another crate runs, and nothing is sent anywhere.
+
+The compiler reports the errors that it finds in one step, and an error can hide the ones behind it. So when it
+refuses an item, the copy loses that item (its text becomes blanks, so every line keeps its number) and the
+compiler is asked again, until it builds or the rounds (`--rounds`, 40) or the time (`--time-limit`, 900 seconds)
+run out. What was set aside is the answer:
+
+- how many files and functions were looked at, and how many functions the compiler made code for. "Builds" means
+  that the three steps passed on the copy. It does not mean that the function does what it does in rustc, nothing
+  was run or proved, and a generic function is only checked, since its code is made where it is used. Functions
+  that `cfg` leaves out (tests, other systems, features that are off) are counted apart. Functions that a macro
+  writes are not counted.
+- what stops the rest, grouped by cause, the most frequent first, with the number of places and functions, one place
+  of each, and what you can do. A place that only fails because something else was set aside is counted under that
+  cause as "following from it". The compiler's parser also refuses some items that `cfg` leaves out anyway (a union
+  behind a feature that is off); those are set aside, noted, and do not count.
+- the files that build as they are, the file that is nearest to building, and a function of numbers and slices
+  that is worth a proof first, with the commands.
+- walls: a `build.rs` (never run: what it writes is missing), a crate of proc macros, and the macros of other crates.
+  Rattle has no crates.io, so a dependency is named with where it comes from. A dependency by `path` is tried first
+  and used if it builds.
+
+A percentage is never printed: an error in one file can hide the ones behind it, so the counts are what the
+rounds gave, and they say so, with the reason, when the rounds did not finish ("not decided"). `--features`, `--no-default-features`
+and `--all-features` choose features as Cargo does, `-p NAME` picks a package of a workspace (a workspace with more
+than 60 is tried up to there, and a note says so), and `--json` prints
+the whole answer for a tool (`"version": 1`, the set-aside items of each target included). The exit status is 0 when
+the report was made. Tests: `tests/test_try.py`, with a stand-in compiler.
+
+## Doctor
+
+`cargo rattle doctor` says what is missing on this machine, one line for each thing, and the one
+command or page that mends it. It looks at Python, the system, the compiler (found as `build` finds it,
+and started), the standard library, the proof kit (read as `prove` reads it), free memory, AVX2 (Linux),
+a C compiler, AnTT, the toolchain and the home folder. Then it makes a new package in a temporary folder
+and builds, runs and proves it, which takes about 15 seconds. On Windows the proof is left out, and the
+line says so and how to get to Linux (`wsl --install`).
+
+The exit status is 0 when there is no error, so a machine that passes can build, run and (on Linux) prove
+a new package; a warning (no C compiler, little memory) does not stop that. It is 101 otherwise.
+`--quick` leaves the trial package out, and `--json` prints the same lines for a tool.
+
+## Check and watch
+
+`cargo rattle check` reads the package and checks its names, types and borrows, and writes no program.
+It is the quick answer to "is what I just typed right?". Nothing is proved, and its last line says so
+and names the command that proves (`note: nothing was proved: ... `cargo rattle prove` proves them.`).
+The exit status is 0 when the code checks, 101 when the compiler found errors, and 1 when it could not
+run (no compiler, a broken `Rattle.json`).
+
+`cargo rattle watch` keeps running and checks again each time that you save a file of the package, of a
+package that it takes from a folder of yours, or `Rattle.json`. It looks at the files ten times a second
+(a few `stat` calls, nothing to install; about 0.3 % of one processor while idle), waits until a save is
+over, and runs the same check in its own process, so no interpreter starts. A crate that your edit does
+not reach is not checked again. One screen shows the answers, and the three are never mixed up:
+
+```text
+cargo rattle watch  hello v0.1.0    14:02:11    Ctrl+C stops
+check  1 error  0.08 s
+
+error: expected `u8`, found `bool`
+  --> src/main.rt:9:17
+   |
+9  |     let n: u8 = true;
+   |                 ^^^^
+
+proof  not looked at: the code does not check
+```
+
+```text
+check  ok  0.07 s  not a proof  (names, types and borrows are fine)
+proof  NOT PROVED  changed since the proof: hello::double
+```
+
+- `check` is what the compiler found without making code. `ok` there is not a proof.
+- `proof` says whether the files are still those that `cargo rattle prove` proved (`PROVED`), or
+  `NOT PROVED`, with the functions that state a contract and changed since the last proof (found by
+  their lines, so a neighbor's comment may name one too). `--prove` runs `cargo rattle prove` beside the
+  watch after 3 seconds without a save, and a save stops it (Linux only: nothing models Windows).
+- `--run` builds and runs the program after a check without errors (stopped after 10 seconds or by the
+  next save); `--test` runs `cargo rattle test`. Each shows its own line (`run`, `test`) and the last
+  lines of its output.
+
+The first 3 errors are shown, `--errors N` changes that, and the rest is counted. The screen is never
+higher or wider than the window: fewer errors are shown in a low window (the first is always there), a
+long line of code is cut around the mark that points at the error, and the `check` and `proof` lines
+stay whole down to 40 columns. One `watch` runs for a package at a time: a second one says so and stops
+(`--target-dir` gives it a folder of its own). A broken file, a
+renamed or deleted file, an editor that saves by renaming, two saves in a row and a new dependency in
+`Rattle.json` all give the answer for the files as they are when you stop. Ctrl+C (or `kill`) ends it and
+everything it started. Without a terminal, or with `TERM=dumb` or `NO_COLOR`, there are no colors, and
+nothing is cleared: each answer is printed below the last. `--color always|never` decides it.
+
+`--message-format json` (on `check` and on `watch`) prints one JSON object per line on standard output,
+as `prove` does, with `version` 1 and `reason`: `error` (an error or warning, as in
+[PROVE-JSON.md](PROVE-JSON.md): `file`, `line`, `column`, `message`, `code`, `rendered`),
+`check-finished` (`verdict`: `checks`, `refused` or `failed`; `"proved": false` always; `errors`,
+`warnings`, `seconds`, `exit_status`), and for `watch` also `proof-state` (`state`: `looking`, `never`,
+`stale`, `proving`, `proved`, `refused`, with `changed`), `run-finished` and `test-finished`
+(`exit_status`, `output`) and `watch-stopped`. Each line of a `watch` has the `cycle` it belongs to. A
+reader skips a `reason` that it does not know.
+
+## Print the contracts
+
+`cargo rattle contracts` prints each function of the package with its header and its clauses, as the compiler
+reads them: after macros and names, and with the clauses of the trait's method for a method of a trait's `impl`.
+It needs no proof kit, and it says what a contract is, not that it is proved (`status` says that). It runs the
+compiler's `interface` step for each crate below and `contract-list` for each crate of the package, so a
+mistake in a body does not stop it, unless the body is one that other crates need.
+
+`--message-format json` prints one JSON object per line for a tool, a line for each function and each type of a
+signature, and a last `contracts-finished`: [the format](../../rattle/docs/CONTRACTS-JSON.md). `--tests` adds
+what only the test build has, and `--all` the crates of dependencies. The clauses of the standard library's
+traits come from `std/contracts.jsonl` of the compiler package. A package without that file leaves them out, and
+each line that lacks some says `"clauses_complete": false`. The exit status is 0, 101 when the compiler refuses
+the package, and 1 when it could not run.
 
 ## Prove a package
 
@@ -268,7 +434,8 @@ a setting of the wrong type is refused, as Bazel refuses it.
 
 **What a "yes" rests on.** The compiler's own checker, which is not itself verified; the logic and the standard
 library's proofs; and the files of the kit. The kit's results were made by Bazel's steps when the package was made,
-and `prove` checks each of the kit's files against the size and sha256 in its `KIT.json` before it starts. A file
+and `prove` checks each of the kit's files against the size and sha256 in its `KIT.json` before it starts. Once they
+have passed, a later run compares only what the file system says of them ([the limits](PROVE-PACKAGE.md)); `--check-kit` reads them all again. A file
 that is missing, changed or added is an error, never a yes. That says the files are whole, and not who made them:
 compare the archive's own `SHA256SUMS` with the release page. To trust nothing of the kit, run
 `cargo rattle prove --recheck`: it checks the logic and the standard library again from their texts, which the kit
@@ -294,16 +461,55 @@ python3 rattle/tests/prover/many_functions_package.py "$work/manyfunctions"
   --offline --lib -j 2 --step-limit 50000000)
 ```
 
+`prove` keeps what AnTT checked, sealed, in your own folder (`proof-cache`, beside the records that `status` reads), so that a run
+after a small edit checks again only what the edit reaches. [PROVE-PACKAGE.md](PROVE-PACKAGE.md) says what is kept and when it is
+not used. `--no-cache` starts every step from nothing, which is the way to make a verdict that others rely on, `--recheck` uses
+none, and `clean` removes it. Whoever can write to your cache folder can change what it says (AnTT believes it, as it believes any of its own files), so never use a cache that somebody else made or a shared one, and make a verdict that others rely on with `--no-cache`, which proves from nothing.
+
 `--message-format json` prints the open goals as data for an editor or a script: one JSON object per line on standard
 output, with each goal's place, facts and the text to paste. [PROVE-JSON.md](PROVE-JSON.md) says what each line holds.
+
+**The numbers of a goal that does not follow.** When `grind_qf` or `omega` says that a goal does not follow, it prints
+numbers at which everything known holds and the goal fails, as terms of the prover (`known.args.a` = `2147483648`).
+`prove` reads them, puts your names on them (`a`, `balance.old`, `x.new`, `v.len()`, `now.i` for a loop's state) and says
+them in one line under the place of the function:
+
+```text
+values at this goal: in `midpoint` (src/lib.rt:10), "`+` stays in range" does not follow. a = 2147483648, b = 2147483648 fit everything that is known here, and the claim `(a + b) < (2 ^ 32)` is false for them ((2147483648 + 2147483648) < (2 ^ 32)). Either the code is wrong there, or an invariant or a `requires` is missing.
+```
+
+Such numbers are a hint that something is missing, and not always a run of your program: a weak loop invariant gives
+numbers that the program never reaches. So that line never says "counterexample". `prove` never starts a function of
+your package by itself, because a package that you only downloaded to check it is not code that you chose to run. With
+`--run-values` it runs the function on those numbers, where it can: a plain `pub fn` at the top of a library crate, with
+whole numbers, bools and `&mut` of them as parameters, a number for each, a `requires` that computes true on them, and a
+goal of an `ensures`. Use it on a package that you wrote or have read: the function can do anything that your user can
+(it gets a group of processes of its own that ends when the ten seconds are up, and limits on memory, on what it writes
+and on processor time, where the system has them, but no more). `prove --run-values` builds a small program with
+`rattle build --unproved`, calls the function on the numbers, and says what came back:
+
+```text
+broken by: `clamp` (src/lib.rt:9), the `ensures`: I ran clamp(0, 1, 2): it returns 2, and the contract asks for 1.
+```
+
+What speaks there is the run, not the prover's numbers. A build without proofs checks each index, sum, division and shift
+as it runs, so on numbers that make a sum overflow the line says that the function panics. If the clause holds for the run, the line says that the numbers
+are no run of the program and that the facts lack something that the code never does; if `prove` cannot compute the
+clause (a list, a signed number, a function of your crate), it says so and shows nothing as false. A run is made at most
+four times in one `prove`, and a build that fails leaves the first kind of line. Many goals about lists get no line: the
+default tactic prints no numbers for them. `--no-values` prints the compiler's text as it was, and leaves `broken_by`
+null in the JSON ([PROVE-JSON.md](PROVE-JSON.md)).
 
 **What a yes says, and what it does not.** It says that every contract in `specs/` holds for the code (and for a program, that it has no
 undefined behavior). It says nothing about whether the contracts say enough (`ensures true` is proved by anything),
 so read `specs/`. A library alone is proved on its own: some checks run only on a whole program, so rely on a library's
-contracts through a program that is proved. `prove` says so after each library alone, and `-q` does not hide it.
+contracts through a program that is proved. `prove` says so, and names the library, whenever no program that it proved uses
+one (also when the package has another program), and `-q` does not hide it.
 
-**What is not supported yet.** A crate that sets `unproved`, `axioms`, `sliced`, `const_eval`, `test_deps` or
+**What is not supported yet.** A crate that sets `unproved`, `axioms`, `sliced`, `test_deps` or
 `unproved_tests` in `Rattle.json` is refused, since such a crate's yes would need more words than `prove` has.
+(`const_eval` is accepted, as a boolean: `prove` gives every crate the codegen interfaces of its dependencies, which
+is what a constant of a type from another crate needs.)
 Programs that call foreign code, and Windows (nothing models it), are refused too. A crate of the library other
 than `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` is not in the kit.
 
@@ -314,8 +520,8 @@ folder (it makes the file if there is none). It takes either of two things.
 
 - **A URL** (`https://` or `file:///`): it downloads the archive, takes its sha256, reads
   the manifest inside, and writes the entry for that package and version.
-- **A name** from the index, `NAME` or `NAME@VERSION`: it reads the package's file in the
-  index (`--index`, a folder or an address, as for `search` and `update`) and writes the
+- **A name** from an index, `NAME` or `NAME@VERSION`: it reads the package's file in the
+  index you chose ([below](#choosing-an-index); a folder or an address) and writes the
   entry that the record gives, `version`, `url` and `sha256`. With no version it takes the
   newest that is not yanked. Nothing is downloaded: `vendor` and the build check the archive
   against the record's sha256. A yanked version that you name is added with a warning. A
@@ -324,10 +530,57 @@ folder (it makes the file if there is none). It takes either of two things.
   `cargo rattle update` adds what is missing.
 
 ```console
-$ cargo rattle add tiny
-cargo rattle: added tiny 0.1.1, from the index
-  sha256: d19c...
+$ cargo rattle add flac_codec --index maraca
+cargo rattle: added flac_codec 0.1.0, from the index
+  sha256: 04868de673d11d1bac47e68305e1aebcf5c64ebee3a148ce8b38db8200844340
+  wrote the entry into Rattle.json; nothing was downloaded, and `cargo rattle vendor` or the build checks the archive against this sha256
+$ cargo rattle lock
+cargo rattle: wrote Rattle.lock.json (1 package(s))
 ```
+
+`lock` is the step that downloads the archive, checks it against the sha256 and records
+what it found. If the record has `requires`, `add` says so:
+
+```console
+$ cargo rattle add json_checked
+cargo rattle: added json_checked 0.1.0, from the index
+  sha256: 8d6c42db4194bef4f867260228922920dcea5fe5da3921b97e8364c876f33fbd
+  note: it requires coilson 0.1.0; `cargo rattle update` adds what is missing
+  wrote the entry into Rattle.json; nothing was downloaded, and `cargo rattle vendor` or the build checks the archive against this sha256
+```
+
+### Choosing an index
+
+There is no default index. An index is run by somebody, and what it lists is what you add,
+so you pick one. Without a choice, `add`, `search` and `update` stop before they ask any
+address, and say what to do:
+
+```console
+$ cargo rattle add flac_codec
+cargo rattle: refused (index-none): no package index is chosen, and there is no default.
+  An index is run by somebody, and what it lists is what you add. The first `add` trusts it;
+  after that, the sha256 in Rattle.json holds what you got.
+  known indexes, run by others and not by this project:
+    maraca  https://maraca.dev/rattle-index/  (run by the maraca project)
+  any other index works too: a folder, or an https:// address, in the format of rfcs/0000-package-index.md
+  this once:  cargo rattle add flac_codec --index maraca
+  for good:   put this line into .rattle/config.toml, in this folder (for this project) or in
+              your home folder (for all of them):
+                registry.default = "maraca"
+```
+
+- **Once:** `--index maraca`, or `--registry maraca`. `maraca` is the name of a known index
+  (the table `KNOWN_INDEXES` in `cargo-rattle`); `--index` also takes a folder or an
+  `https://` address. A folder that is called `maraca` is not taken for the name (a cloned project may bring one): write `--index ./maraca` for the folder.
+- **For good:** the line `registry.default = "maraca"` in `.rattle/config.toml`, in the
+  project's folder or in your home folder ([Settings](#settings)). From then on `add`,
+  `search` and `update` use it without another word. Your own `[registries.maraca]` there
+  beats the table.
+- **What you trust.** The index decides which name belongs to which archive, for the first
+  `add`. After it, `Rattle.json` and `Rattle.lock.json` hold the sha256 of the archive you
+  got, and a build checks it: an index cannot change the bytes of a version you already have.
+  `update` leaves an entry alone whose sha256 is not the index's for that version, and says
+  so; `add` of a name whose version is there already with other bytes prints a warning.
 
 ## Why this crate exists first
 
@@ -411,7 +664,7 @@ serves for the bot.
 
 ## Status
 
-`cargo rattle status` lists each function of the package and says what stands behind it. On Windows, where nothing can be proved, every crate says that proofs need Linux. It reads the source and the files that `prove` left in `target/prove`, starts no compiler, and reads the source of a crate of ten thousand functions in well under a second. When a verdict is there to check, it also hashes the compiler and the proof kit, which takes a second or two. `--all` adds the crates of dependencies, `--json` prints the same with `"format": 1`, and `cargo rattle build` ends with three lines that sum it up.
+`cargo rattle status` lists each function of the package and says what stands behind it. On Windows, where nothing can be proved, every crate says that proofs need Linux. It reads the source and the files that `prove` left in `target/prove`, starts no compiler, and reads the source of a crate of ten thousand functions in well under a second. When a verdict is there to check, it also checks the compiler and the proof kit: the first time by their hashes, which takes a second or two, and later by the size and times of their files, from a seal that it keeps in your own folder (so it does not read them again; `cargo rattle prove --check-kit` and `doctor` read every file). `--all` adds the crates of dependencies, `--json` prints the same with `"format": 1`, and `cargo rattle build` ends with three lines that sum it up.
 
 | Word | Meaning |
 |---|---|
@@ -755,8 +1008,11 @@ of the wrong type, ends the command; a key that is not read gets a warning.
   system. What follows the alias is kept. An alias may use another alias; one that goes round
   is refused. A real command always wins, so an alias cannot change what `publish` does.
 - **Registries** are other indexes, in the form of the public one (a checkout of it is one).
-  `publish`, `yank`, `unyank`, `search` and `update` take `--registry NAME`. `--index` beats
-  the default, and the two flags together are refused.
+  `add`, `publish`, `yank`, `unyank`, `search` and `update` take `--registry NAME`. A known
+  index (`maraca`) needs no entry here: `registry.default = "maraca"` is enough (the same
+  line, as one line of TOML). `--index` beats the default, and the two flags together are
+  refused. `add`, `search` and `update` have no default when this file names none
+  ([Choosing an index](#choosing-an-index)).
 - **`--submit` works for the public index only.** With another registry, by flag or by default,
   it is refused before anything is read or sent, so a private package is not shown to everyone.
   Without `--submit` you get the line to add to your index.
@@ -788,11 +1044,9 @@ Where it follows `cargo search`: the output, `--limit` (10 by default, at most 1
 - **The index cannot be listed over HTTPS.** Its files can only be asked for by name (RFC,
   "Reading it"). For an address, `search` reads the `search.json` that the site builder
   (`.github/scripts/crate_site.py`) writes: one folder above `index/`, or beside the index
-  files when they are at the top of the site. The default is the top of the index repository,
-  `https://raw.githubusercontent.com/rattle-foundation/crates-index/main/`, so
-  `.../main/search.json`. That repository does not exist yet: until it does, `add NAME`,
-  `search`, `publish` and `install NAME` say that there is no package index yet, and what
-  works instead (`add --path DIR`, `add URL`). When the index is there but that file is not
+  files when they are at the top of the site (`maraca` serves it at
+  `https://maraca.dev/rattle-index/search.json`). There is no default index
+  ([Choosing an index](#choosing-an-index)). When the index is there but that file is not
   served, `search` says so and names the way out: `--index FOLDER`, a checkout of the index, which is read
   package file by package file and needs no network.
 - **The search is by words in the name and the description**, done here, not by a server
@@ -899,6 +1153,8 @@ Where it differs from Cargo, and why:
   limit, and a download that fails says why and writes nothing.
 - **32 MiB cap** mirrors `crates.bzl`'s `MOST_BYTES`: a package is source
   code, not a binary distribution.
+- **`pack` says which files Git ignores.** They go into the archive like every other file of the folder, and a note
+  names them, since a file with a password is often one of them.
 - **`pack` is reproducible.** Every entry has a fixed time and mode, the system that
   made it is always Unix, the entries are in the order of their names, and the files
   are stored, not deflated (a zlib build changes deflate's bytes). So the same files
@@ -1128,15 +1384,21 @@ Differences from `cargo install`, each deliberate:
 ## Toolchains
 
 `cargo rattle toolchain` keeps several compilers and chooses one, as rustup does. A toolchain is
-a compiler package: a folder with `rattle` and `std/`, the one that `--compiler` names. **No
-compiler is published yet**, so you link one that you built, or install an archive that someone
-gives you with its sha256.
+a compiler package: a folder with `rattle` and `std/`, the one that `--compiler` names. You
+install a published version by its name, or an archive that someone gives you with its sha256,
+or you link a folder that you built.
 
 ```console
+$ cargo rattle toolchain list --available                         # what is published
+0.1.0-preview.2  2026-12-23  preview  latest
+0.1.0-preview.1  2026-12-22  preview
+$ cargo rattle toolchain install 0.1.0-preview.2                  # or v0.1.0-preview.2, or latest
+$ cargo rattle toolchain update                                   # the newest, and the default
 $ cargo rattle toolchain link dev /work/compiler                  # a folder; it stays where it is
 $ cargo rattle toolchain install a1 a1.tar.gz --sha256 988fe8...  # a file or an https:// URL
 $ cargo rattle toolchain list
-a1 (default)
+0.1.0-preview.2 (default)
+a1
 dev -> /work/compiler
 $ cargo rattle +dev bench                                         # for one command
 $ cargo rattle toolchain default dev
@@ -1153,6 +1415,8 @@ url = "https://example.org/a1.tar.gz"   # optional; needs sha256
 sha256 = "988fe8..."                    # optional
 ```
 
+- **The default.** The first toolchain that you install by its name or from an archive becomes the default. One that
+  `toolchain install` takes from a project's `rattle-toolchain.toml` does not: it is for the projects that name it.
 - **The order.** `--compiler`, then `+NAME`, then `$RATTLE_COMPILER`, then the nearest
   `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
   the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
@@ -1160,19 +1424,37 @@ sha256 = "988fe8..."                    # optional
   `bench` and `fuzz`. With nothing chosen, `build`, `run` and `check` look on `PATH` and in the
   folders of a downloaded package, as before. A Bazel build does not use it: it uses the
   compiler that its module names.
-- **`install` with no name** installs what the file pins. It is the only command that downloads,
-  so entering a folder with a pin fetches nothing. With a `sha256` in the file, a toolchain of
-  that name from another archive, or a linked one, is refused.
-- **What is checked.** The sha256 first. Then the archive (`.tar.gz`, `.tar.xz` or `.tar.bz2`,
-  with or without one top folder) may hold only files and folders, at paths inside it, each once.
-  The toolchain appears whole or not at all, and `--force` keeps the old one if the new one is
-  refused. The `._NAME` entries that the `tar` of macOS adds are left out.
-- **The sha256 says that you have the archive that was meant, not that it is good.** A compiler
-  runs with your rights: install one only from people you trust.
-- **Where.** `~/.rattle/toolchains/NAME`, and the default in `~/.rattle/settings.toml`.
-- **Not there:** `stable` and other published versions, `update`, targets, components,
-  `override set` (use the file) and `run` (use `which`). `link` makes a symbolic link, which
-  Windows allows only in developer mode or to an administrator.
+- **`install` with no name** installs what the file pins: its `url` and `sha256` if the `url` is on this project's
+  release page (for another address it downloads nothing and prints the command that would), or, for a
+  channel that is a published version such as `0.1.0-preview.2`, that version. `install`,
+  `update` and `list --available` are the only commands that download, so entering a folder
+  with a pin fetches nothing; a pinned version that is missing says the command to run. With a
+  `sha256` in the file, a toolchain of that name from another archive, or a linked one, is
+  refused.
+- **Published versions.** `install VERSION` reads the list of releases, takes the file for this
+  system and processor (Linux or Windows, x86-64), and says what exists instead where there is
+  none, as on a Mac or on ARM64. A version that is installed is not downloaded again and needs
+  no network. `latest` is the newest version; `update` installs it if it is missing and makes it
+  the default, and keeps the older ones until you `uninstall` them. The free disk is checked
+  first: the download plus what it unpacks to, about 3.8 GB for the Linux package.
+- **What is checked.** The size and the sha256 of a download first, before anything is unpacked.
+  Then the archive (`.tar.gz`, `.tar.xz`, `.tar.bz2` or `.zip`, with or without one top folder)
+  may hold only files and folders, at paths inside it, each once. A symbolic link to a file of the
+  archive (the package has `std/NAME.rts -> NAME.rto`) is written as a copy, and any other link is
+  refused. The toolchain appears whole or not at all: a download that stops, or a run that is
+  killed, leaves nothing that counts, and two runs at the same time end with one whole toolchain.
+  `--force` keeps the old one if the new one is refused. The `._NAME` entries that the `tar` of macOS adds are left out.
+- **Trust.** The list of releases comes over HTTPS from the project's site, and the files from
+  GitHub with a `SHA256SUMS`; a file is used only if both give the same sha256, which protects
+  you from a damaged, cut or swapped download and from one of the two places being wrong. Nothing
+  is signed, so it does not protect you from someone who controls both places or the project's
+  accounts, and a compiler runs with your rights: install one only from people you trust.
+- **Where.** `~/.rattle/toolchains/NAME`, and the default in `~/.rattle/settings.toml`. The
+  install scripts of the project's site use `~/.rattle/versions` and `~/.rattle/current` in the
+  same folder, so both ways can be used side by side; each removes only its own.
+- **Not there:** targets, components, `override set` (use the file) and `run` (use `which`).
+  `link` makes a symbolic link, which Windows allows only in developer mode or to an
+  administrator.
 
 ## Format
 
@@ -1243,7 +1525,8 @@ A PATH that is a file is run alone, as `cargo fuzz run TARGET FILE` does, to rep
 that is a folder adds seed inputs.
 
 A **crash** is a panic (a Rattle panic aborts with an illegal instruction: status 132, or -4 as a
-signal), any other signal (a stack overflow should be one: not tried), a Windows exception code (0xC0000000 and above),
+signal, and the exception code 0xC000001D on Windows), any other signal (a stack overflow should be one: not tried),
+any other Windows exception code (0xC0000000 and above),
 or a run over `--timeout` seconds (default 10: a hang). The input is written to
 `fuzz/artifacts/NAME/crash-SHA1` (`timeout-SHA1` for a hang), the program's last standard error is
 shown, and the command prints how to replay and shrink it. The exit status is 101, as for the other
@@ -1296,6 +1579,8 @@ the summary line and the exit statuses, against a fake `run_bazel` that records 
 calls (no test starts Bazel or the compiler).
 `tests/test_fmt.py` covers `fmt` with a stand-in for `rattle_format`: which files, `--check`, `--stdin`, line ends, a file that does not parse, links, an
 interrupted write and where the formatter is found. With $RATTLE_FORMAT_FOLDER set to a folder that holds a real `rattle_format`, its last class runs the real one.
+`tests/test_features.py` covers features in `Rattle.json` (defaults, optional dependencies, `dep:` and `pkg/feat` syntax, weak dependency features, union unification across packages, unknown-feature errors, `build`/`run`/`check`/`prove`/`test`, and `prove` reporting which features were proved).
+
 `tests/test_build.py` covers `new`, `init`, `build`, `run`, `check` and `clean`: the three files of a new package,
 the names it refuses, the finding of the compiler, the command line of each step (Linux's and Windows's), the
 order of crates, what makes a build fresh, a failed build and Ctrl+C, paths with spaces, commas and non-ASCII
@@ -1317,6 +1602,10 @@ and blocks nothing else; the network is blocked.
 
 `tests/test_toolchain.py` covers `toolchain`: the archives that are refused and that nothing is left of them, `--force`,
 the order of the choice, the pin and its sha256, and links. Its compilers are stand-ins, and its downloads a fake.
+
+`tests/test_toolchain_published.py` covers installing by version, `update` and `list --available` against a web server on this
+computer that plays the site and GitHub: a wrong checksum or size, a download that stops, an archive with `../` or a link, an
+unknown version, no network, a second run after an interrupted one, and two runs at the same time. Its archives are a few bytes.
 
 `tests/test_fuzz.py` covers `fuzz`: each mutator, the shrinking and the loop as pure functions with fixed seeds, the
 running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, each refusal); with
@@ -1353,3 +1642,5 @@ first files (see `NOTE.txt` there).
 v0.1.0. `add` takes a URL or a name from the index (`add NAME[@VERSION]`),
 `update` moves entries to newer compatible versions, and `publish` and `yank`
 make the index's entries.
+
+`status` takes the same `--features`, `--all-features` and `--no-default-features` as `prove`: it says what stands for that set.

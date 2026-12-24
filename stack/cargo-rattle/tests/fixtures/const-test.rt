@@ -1,0 +1,27 @@
+#![targets("x86_64-linux")]
+#![total]
+
+pub struct Spec {
+    pub name: &'static str,
+    pub help: Option<&'static str>,
+}
+
+pub fn name_len(s: &Spec) -> usize
+    panics_only_if { ⊥ }
+{
+    s.name.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: Spec = Spec { name: "sub", help: None };
+
+    #[test]
+    fn name_is_sub()
+        panics_only_if { ⊤ }
+    {
+        assert!(name_len(&S) == 3);
+    }
+}

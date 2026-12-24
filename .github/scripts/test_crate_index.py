@@ -1133,6 +1133,22 @@ class Archive(unittest.TestCase):
         finally:
             B.zlib = original
 
+    def test_a_package_with_the_longest_name_has_a_top_folder_longer_than_a_part(self):
+        """NAME-VERS/ is a part of every entry name: with a name of 64 characters it is 70 bytes, and
+        the 64 bytes of V5 are for the parts below it."""
+        name = "l" + "o" * 63
+        top = name + "-" + VERS
+        manifest = dict(MANIFEST, name=name, crates={name: {"path": "."}})
+        entries = [entry(top + "/Rattle.json", manifest_bytes(manifest)), entry(top + "/src/lib.rt", b"fn main() {}\n")]
+        data = zip_bytes(entries)
+        B.check_archive(data, name, VERS, record_for(data, manifest))
+        most = B.MOST_TOP_BYTES
+        self.assertEqual(most, 64 + 1 + 29)
+        deep = zip_bytes([entry(top + "/Rattle.json", manifest_bytes(manifest)), entry(top + "/" + "a" * 65, b"x")])
+        with self.assertRaises(B.Stop) as caught:
+            B.check_archive(deep, name, VERS, record_for(deep, manifest))
+        self.assertEqual(caught.exception.code, "zip-name-form")  # a part below the top is still 64 at most
+
     def test_names_at_the_limit_and_names_that_only_look_like_a_refused_one_are_taken(self):
         longest = PREFIX + "/" + "/".join(["a" * 60] * 3) + "/" + "a" * (200 - len(PREFIX) - 3 * 61 - 1)
         self.assertEqual(len(longest), 200)
@@ -2415,11 +2431,19 @@ class PackageNames(unittest.TestCase):
         self.assertEqual(caught.exception.code, "requires-form")
 
     def test_invalid_package_names_are_still_refused(self):
-        for bad in ("", "ab", "_foo", "-foo", "2foo", "My-App", "foo.bar", "foo/bar", "a" * 33):
+        for bad in ("", "ab", "_foo", "-foo", "2foo", "My-App", "foo.bar", "foo/bar", "a" * 65):
             with self.subTest(bad=bad):
                 with self.assertRaises(B.Stop) as caught:
                     B.check_name(bad, [], [])
                 self.assertEqual(caught.exception.code, "name-form")
+
+    def test_a_name_of_64_characters_is_the_longest(self):
+        """Issue 212: a package with a name of 64 characters. The index of the project that this
+        one reads has them, and the RFC says 3 to 64."""
+        self.assertEqual((B.SHORTEST_NAME, B.LONGEST_NAME), (3, 64))
+        B.check_name("a" * 64, [], [])
+        with self.assertRaises(B.Stop):
+            B.check_name("a" * 65, [], [])
 
     def test_crates_bzl_name_rule_agrees_with_crate_index(self):
         """rattle/bazel/crates.bzl accepts the same package-name characters as crate_index.py."""

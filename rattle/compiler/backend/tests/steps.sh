@@ -27,8 +27,10 @@ specialize() {
 
 # front CRATE ROOT DEPENDENCY...
 front() {
-    # `build --unproved` keeps the low bits of each `as`. The steps do so only for a crate that this names.
+    # `build --unproved` keeps the low bits of each `as`, and checks each index and operator of a crate that is not the
+    # library's. The steps do so only for a crate that this names.
     local name kind words=(--lossy-casts "$1")
+    [[ $1 == core ]] || words+=(--checks "$1")
     for name in "${@:3}"; do
         words+=(--interface "$name.interface" --codegen-interface "$name.codegen-interface")
     done

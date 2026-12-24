@@ -1,0 +1,86 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// A missing `;`, `,` or closing bracket is reported behind the token before it, when the next
+// token starts a later line. On the same line it is reported at the next token, as it was.
+
+fn before_a_statement() {
+    let x = 1
+    let y = 2;
+}
+
+fn before_a_brace() {
+    let x = 1
+}
+
+fn before_an_expression() {
+    let x = 1
+    g(x);
+}
+
+fn comment_between() {
+    let x = 1 // not finished
+    let y = 2;
+}
+
+fn empty_line_between() {
+    let x = 1
+
+    let y = 2;
+}
+
+fn block_comment_between() {
+    let x = 1 /* not
+    finished */ let y = 2;
+}
+
+fn same_line() {
+    let x = 1 let y = 2;
+}
+
+fn in_a_call() {
+    f(1,
+      2
+      3);
+}
+
+fn in_an_array() {
+    let a = [1,
+             2
+             3];
+}
+
+fn in_a_literal() {
+    let s = S { a: 1
+                b: 2 };
+}
+
+fn in_a_declaration() {
+    let x: u8
+    x = 1;
+}
+
+fn in_a_tuple() {
+    let t = (1,
+             2
+             3);
+}
+
+fn in_a_pattern() {
+    let (a,
+         b
+         c) = t;
+}
+
+fn in_a_type_list() {
+    let v: Vec<A,
+               B
+               C>;
+}
+
+fn in_a_match() {
+    match x {
+        1 => a
+        2 => b
+    }
+}

@@ -93,21 +93,16 @@ fn is_named(
         let id = it.module.id();
         // A module below sees the import only by a path that goes up to it.
         if id != page.module.id()
-            && items.is_within(id, entry.module)
             && it.count(name) > 0
+            && items.is_within(id, entry.module)
             && (it.count("super") > 0 || it.count("crate") > 0)
         {
             return true;
         }
-        for other in &it.items {
-            if let ItemKind::MacroRules { .. } = other.item.kind()
-                && it.count_in(name, other.item.span()) > 0
-            {
-                return true;
-            }
-        }
     }
-    false
+    items.rules.iter().any(
+        |&(position, it)| { pages.get(position).is_some_and(|page| page.count_in(name, it.span()) > 0) },
+    )
 }
 
 /// Whether what the path means is surely neither a trait nor a named impl.
@@ -116,11 +111,8 @@ fn has_no_hidden_use(path: &[&str], items: &CrateItems<'_>) -> bool {
     let Some((&name, before)) = path.split_last() else {
         return false;
     };
-    let named = items.named(name);
-    for item in named {
-        if matches!(item.kind(), ItemKind::Trait(_) | ItemKind::Impl(_)) {
-            return false;
-        }
+    if items.works_unnamed.contains(name) {
+        return false;
     }
 
     // A variant is in something with a capital, and only functions, modules and macros have none.
@@ -131,7 +123,7 @@ fn has_no_hidden_use(path: &[&str], items: &CrateItems<'_>) -> bool {
         return true;
     }
     match before.first().copied().unwrap_or("") {
-        "crate" | "self" | "super" => !named.is_empty(),
+        "crate" | "self" | "super" => items.names.contains(name),
         "alloc" | "core" | "std" => is_library_type(name),
         _ => false,
     }

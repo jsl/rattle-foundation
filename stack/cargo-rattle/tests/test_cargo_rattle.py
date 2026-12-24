@@ -11,6 +11,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import contextlib
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -18,6 +19,7 @@ import io
 import json
 import nturl2path
 import os
+import re
 import tempfile
 import unittest
 import unittest.mock
@@ -458,6 +460,47 @@ class ProofStatusTests(unittest.TestCase):
             finally:
                 cargo_rattle.sys.argv = old_argv
             self.assertEqual(raw.getvalue().decode("cp1252").split(), ["demo", "proved"])
+
+
+class OsErrorTests(unittest.TestCase):
+    """A folder that cannot be written, or a path that is too long, ends with words and not a traceback."""
+
+    def run_failing(self, command, error):
+        with tempfile.TemporaryDirectory() as tmp, _cwd(Path(tmp)):
+            with unittest.mock.patch.object(cargo_rattle, command, side_effect=error):
+                return run_cargo_rattle("new" if command == "cmd_new" else "lock", "x")
+
+    def test_a_folder_that_cannot_be_written_says_so(self):
+        for command in ("cmd_new", "cmd_lock"):
+            with self.subTest(command):
+                code, _out, err = self.run_failing(command, PermissionError(13, "Permission denied", "other/Rattle.json"))
+                self.assertEqual(code, 1)
+                self.assertIn("cannot write ", err)
+                self.assertIn("Rattle.json", err)
+                self.assertIn("read-only or locked", err)
+                self.assertNotIn("Traceback", err)
+
+    def test_a_path_that_is_too_long_names_its_length(self):
+        name = "d" * 40 + os.sep
+        long_path = name * 8 + "Rattle.json"
+        for error in (OSError(errno.ENAMETOOLONG, "File name too long", long_path),):
+            code, _out, err = self.run_failing("cmd_new", error)
+            self.assertEqual(code, 1)
+            self.assertIn("characters long, which is too long", err)
+            self.assertIn("shorter folder", err)
+            said = int(re.search(r"is (\d+) characters long", err).group(1))
+            self.assertGreaterEqual(said, len(long_path))
+
+    def test_winerror_206_is_a_long_path(self):
+        error = FileNotFoundError(2, "The filename or extension is too long", "C:\\" + "a" * 300)
+        error.winerror = 206  # only an OSError made on Windows has it
+        code, _out, err = self.run_failing("cmd_new", error)
+        self.assertEqual(code, 1)
+        self.assertIn("too long", err)
+
+    def test_another_os_error_keeps_its_traceback(self):
+        with self.assertRaises(OSError):
+            self.run_failing("cmd_new", OSError(errno.ENOSPC, "No space left on device", "x"))
 
 
 if __name__ == "__main__":

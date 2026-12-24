@@ -80,6 +80,15 @@ class Case(unittest.TestCase):
         self.assertEqual(got, code, out + err)
         return out if code == 0 else err
 
+    def need_links(self):
+        """Skip, with the reason, when this account may not make a link. Asked here and now: only a missing right skips."""
+        probe = self.base / "link-probe"
+        try:
+            os.symlink(self.base, probe, target_is_directory=True)
+        except (OSError, NotImplementedError) as why:
+            self.skipTest("this account may not make a symbolic link (%s)" % why)
+        probe.unlink()
+
     def tc(self, *argv, **how):
         return self.run_in("toolchain", *argv, **how)
 
@@ -163,7 +172,7 @@ class Install(Case):
             with self.subTest(what):
                 err = self.install("one", [*FILES, entry], code=1)
                 self.assertIn("nothing was installed", err)
-                self.assertRegex(err, "not allowed|not a plain file|there twice")
+                self.assertRegex(err, "not allowed|not a plain file|there twice|not inside the archive")
                 self.assertEqual(self.left_over(), [])
         self.assertFalse((self.base / "x").exists())
 
@@ -198,6 +207,7 @@ class Install(Case):
         self.assertEqual(self.left_over(), ["one"])
 
     def test_force_over_a_link_leaves_the_linked_folder(self):
+        self.need_links()
         built = self.built()
         self.tc("link", "one", str(built))
         self.install("one", FILES, "--force")
@@ -227,12 +237,15 @@ class Install(Case):
             self.assertIn("dl-too-big", self.tc("install", "two", url, "--sha256", sha, code=1))
         self.assertEqual(self.left_over(), ["one"])
 
-    def test_a_name_alone_says_that_no_compiler_is_published(self):
-        self.assertIn("no compiler is published by name yet", self.tc("install", "stable", code=1))
+    def test_a_name_alone_has_to_be_a_published_version(self):
+        self.served["https://rattle-foundation.github.io/releases.json"] = json.dumps(
+            {"schema": 1, "releases": []}).encode()
+        self.assertIn("not a published version", self.tc("install", "stable", code=1))
 
 
 class LinkAndRemove(Case):
     def test_a_link_is_used_and_its_removal_keeps_the_folder(self):
+        self.need_links()
         built = self.built()
         self.tc("link", "dev", str(built))
         self.assertEqual(self.tc("list"), "dev -> %s\n" % built)
@@ -255,6 +268,7 @@ class LinkAndRemove(Case):
         self.assertIn("no default toolchain", self.tc("default", code=1))
 
     def test_a_link_whose_folder_is_gone_can_be_removed(self):
+        self.need_links()
         built = self.built()
         self.tc("link", "dev", str(built))
         built.rename(self.base / "moved")
@@ -313,7 +327,7 @@ class Choose(Case):
 
 
 class Pin(Case):
-    URL = "https://example.org/c.tar.gz"
+    URL = cargo_rattle.RELEASES + "/download/v1/c.tar.gz"
 
     def setUp(self):
         super().setUp()
@@ -329,6 +343,36 @@ class Pin(Case):
         self.served.clear()
         self.assertIn("unchanged", self.tc("install"))
 
+    def test_a_pin_with_a_url_that_is_not_our_release_page_downloads_nothing_and_says_the_command(self):
+        elsewhere = "https://example.org/c.tar.gz"
+        self.served.clear()  # a connection to any address fails the test
+        self.pin(self.text.replace(self.URL, elsewhere))
+        err = self.tc("install", code=1)
+        self.assertIn(elsewhere, err)
+        self.assertIn(self.sha, err)
+        self.assertIn("cargo rattle toolchain install one %s --sha256 %s" % (elsewhere, self.sha), err)
+        self.assertEqual(self.left_over(), [])
+        self.assertIn("--force", self.tc("install", "--force", code=1))
+        # the command that is shown installs exactly that
+        self.served[elsewhere] = tar(FILES)
+        self.sha = hashlib.sha256(self.served[elsewhere]).hexdigest()
+        self.tc("install", "one", elsewhere, "--sha256", self.sha)
+        self.assertEqual(self.left_over(), ["one"])
+
+    def test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing(self):
+        for up in ("../../..", "%2e%2e/%2E%2e/..", "%252e%252e/../..", "x/../../../..", "..\\..\\.."):
+            away = "%s/%s/someone/else/releases/download/v1/c.tar.gz" % (cargo_rattle.RELEASES, up)
+            self.served[away] = tar(FILES)
+            with self.subTest(up):
+                self.pin(self.text.replace("\"" + self.URL + "\"", "'" + away + "'"))
+                self.assertIn("not this project's release page", self.tc("install", code=1))
+                self.assertEqual(self.left_over(), [])
+
+    def test_a_pin_on_the_release_page_still_installs_by_the_short_command(self):
+        self.pin(self.text)
+        self.tc("install")
+        self.assertEqual(self.left_over(), ["one"])
+
     def test_a_toolchain_with_another_sha256_is_not_used_for_the_pin(self):
         self.install("one", [("rattle", b"other", 0o755), FILES[1]])
         self.pin(self.text)
@@ -338,6 +382,7 @@ class Pin(Case):
         self.tc("which")
 
     def test_a_linked_toolchain_has_no_sha256_to_match(self):
+        self.need_links()
         self.tc("link", "one", str(self.built()))
         self.pin(self.text)
         self.assertIn("was linked", self.tc("which", code=1))
@@ -382,6 +427,35 @@ class Settings(Case):
         settings.write_text('default_toolchain = "one"\nprofile = "x"\n')
         self.assertIn("does not know", self.tc("default", "one", code=1))
         self.assertIn("profile", settings.read_text())
+
+
+
+class OfAProject(Case):
+    """A toolchain that a project's rattle-toolchain.toml names is for that project, and not the default of every other."""
+
+    def pinned(self):
+        data = tar(FILES)
+        url, sha = cargo_rattle.RELEASES + "/download/v1/c.tar.gz", hashlib.sha256(data).hexdigest()
+        self.served[url] = data
+        (self.work / cargo_rattle.TOOLCHAIN_FILE).write_text(
+            '[toolchain]\nchannel = "theirs"\nurl = "%s"\nsha256 = "%s"\n' % (url, sha), encoding="utf-8")
+        return data, sha
+
+    def test_it_is_used_in_the_project_and_is_no_default(self):
+        self.pinned()
+        out = self.tc("install")
+        self.assertIn("installed the toolchain theirs", out)
+        self.assertIn("`cargo rattle toolchain default theirs` makes it that", out)
+        self.assertIsNone(cargo_rattle.read_default_toolchain())
+        self.assertIn("theirs", self.tc("show"))
+        self.tc("show", code=1, cwd=self.base)
+
+    def test_one_that_you_install_yourself_is_the_default_and_stays_it(self):
+        data, sha = self.pinned()
+        (self.base / "mine.tar.gz").write_bytes(data)
+        self.assertIn("mine is the default now", self.tc("install", "mine", str(self.base / "mine.tar.gz"), "--sha256", sha))
+        self.assertNotIn("there is no default", self.tc("install"))
+        self.assertEqual(cargo_rattle.read_default_toolchain(), "mine")
 
 
 if __name__ == "__main__":

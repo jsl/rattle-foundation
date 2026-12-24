@@ -52,6 +52,9 @@ steps:
                           proved without this, though a verdict does it if it is missing
   verdict THEOREM...      link the theorems, with dependencies first, and compile their MIR
   test-list ROOT          write each test's id and name, and how it has to end
+  contract-list ROOT      write each function's signature and contract, as a line of JSON each, for a
+                          tool that reads contracts (docs/CONTRACTS-JSON.md); it needs no proof, and
+                          with --tests it says which functions only the test build has
 
 options:
   --unproved                allow an executable with no verdict; build and link require this
@@ -74,6 +77,14 @@ options:
   --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
+  --checks CRATE            make that crate's operators, indices, shifts and divisions check at run
+                            time, as in the Rust dialect, and its `panic!`, `unwrap` and `expect`
+                            print the message and the place; build does so for every crate that
+                            isn't in `--library-crates`, unless `--unchecked`. A crate that is given
+                            as a built `.rti` stays as it was built. A step that makes or checks a
+                            proof refuses it
+  --unchecked               only for build: leave those checks out of every crate, so that an
+                            overflow wraps and an index past the end reads other memory
   --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
                             end later, and nothing else changes
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
@@ -175,7 +186,7 @@ options of link and verdict:
   --table-space BYTES  room for the tables that generic code builds (default: 256 MiB)
 
 option of the steps that read source and write no proof (interface, codegen-interface, shims,
-mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
+mir, bodies, expand, test-list, contract-list, and object with --baseline or -O3), and of link:
   --target NAME     x86_64-linux (default), or x86_64-windows, for which a file NAME.windows.rt
                     takes the place of NAME.rt where both are there. A step that makes or checks
                     a proof refuses it, since nothing models Windows yet. build takes it only in a
@@ -219,6 +230,7 @@ pub enum Step {
     Typing,
     Verdict,
     TestList,
+    ContractList,
 }
 
 /// How much to optimize. Each names a preset of the backend's `Config`.
@@ -240,6 +252,10 @@ pub struct Arguments<'a> {
     without_debug_assertions: Vec<&'a str>,
     /// The crates whose `as` keeps the low bits. No proof is made of them.
     lossy_casts: Vec<&'a str>,
+    /// The crates that check at run time, as the Rust dialect does. No proof is made of them.
+    checks: Vec<&'a str>,
+    /// Whether build leaves the checks out. They are its default for each crate that is not a library's.
+    is_unchecked: bool,
     editions: Vec<(&'a str, u16)>,
     pub output: &'a str,
     pub inputs: Vec<&'a str>,
@@ -314,6 +330,8 @@ impl<'a> Arguments<'a> {
             variables: Vec::new(),
             without_debug_assertions: Vec::new(),
             lossy_casts: Vec::new(),
+            checks: Vec::new(),
+            is_unchecked: false,
             editions: Vec::new(),
             output: "",
             inputs: Vec::new(),
@@ -385,6 +403,8 @@ impl<'a> Arguments<'a> {
             } else if word.as_str() == "--watch" {
                 arguments.is_incremental = true;
                 arguments.watches = true;
+            } else if word.as_str() == "--unchecked" {
+                arguments.is_unchecked = true;
             } else if word.as_str() == "--untracked" {
                 arguments.is_untracked = true;
             } else if word.as_str() == "--tests" {
@@ -435,6 +455,12 @@ impl<'a> Arguments<'a> {
                 "error: this step makes or checks a proof, so it takes no `--lossy-casts`",
             ));
         }
+        if !arguments.checks.is_empty() && checks_proofs {
+            return Err(String::from(
+                "error: this step makes or checks a proof, so it takes no `--checks`",
+            ));
+        }
+        arguments.check_unchecked()?;
         arguments.check_incremental()?;
         arguments.check_debug_info()?;
         arguments.check_level()?;
@@ -516,6 +542,9 @@ impl<'a> Arguments<'a> {
         for &krate in &self.lossy_casts {
             self.check_listed(krate)?;
         }
+        for &krate in &self.checks {
+            self.check_listed(krate)?;
+        }
         for &(krate, _) in &self.editions {
             self.check_listed(krate)?;
         }
@@ -541,6 +570,24 @@ impl<'a> Arguments<'a> {
             Some(path) if path == self.output => Err(format!("error: both outputs are {path}")),
             _ => Ok(()),
         }
+    }
+
+    /// `--unchecked` says what build does with every crate, so it can't go with a crate that `--checks` names.
+    fn check_unchecked(&self) -> Result<(), String> {
+        if self.is_unchecked && !matches!(self.step, Step::Build) {
+            return Err(String::from("error: only `build` takes `--unchecked`"));
+        }
+        if self.is_unchecked && !self.checks.is_empty() {
+            return Err(String::from("error: `--unchecked` doesn't go with `--checks`"));
+        }
+        for &krate in &self.checks {
+            if has_name(&self.library_crates, krate) {
+                return Err(format!(
+                    "error: `--checks {krate}` names a library crate, whose code is never checked"
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn check_incremental(&self) -> Result<(), String> {
@@ -619,7 +666,8 @@ impl<'a> Arguments<'a> {
             | Step::Lint
             | Step::Contracts
             | Step::Theorem
-            | Step::TestList => true,
+            | Step::TestList
+            | Step::ContractList => true,
             Step::Object => matches!(self.level(), Level::Baseline),
             Step::Export
             | Step::Imports
@@ -645,7 +693,8 @@ impl<'a> Arguments<'a> {
             | Step::Bodies
             | Step::Expand
             | Step::Lint
-            | Step::TestList => true,
+            | Step::TestList
+            | Step::ContractList => true,
             Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
             Step::Export
             | Step::Imports
@@ -829,6 +878,20 @@ impl<'a> Arguments<'a> {
         has_name(&self.lossy_casts, krate)
     }
 
+    /// Whether the crate checks at run time. A build that proves nothing says so for each crate that is not a
+    /// library's, unless it is told not to, and a step says so for the crates that `--checks` names.
+    pub fn has_checks(&self, krate: &str) -> bool {
+        has_name(&self.checks, krate)
+            || matches!(self.step, Step::Build)
+                && !self.is_unchecked
+                && !has_name(&self.library_crates, krate)
+    }
+
+    /// Whether build leaves the checks out, which its notes say.
+    pub fn is_unchecked(&self) -> bool {
+        self.is_unchecked
+    }
+
     /// The last one that was given counts.
     pub fn edition_of(&self, krate: &str) -> Option<u16> {
         let given = self.editions.iter().rfind(|it| it.0 == krate)?;
@@ -863,6 +926,7 @@ impl<'a> Arguments<'a> {
             "--feature" => self.features.push(parse_feature(value)?),
             "--no-debug-assertions" => self.without_debug_assertions.push(parse_name(value)?),
             "--lossy-casts" => self.lossy_casts.push(parse_name(value)?),
+            "--checks" => self.checks.push(parse_name(value)?),
             "--edition" => self.editions.push(parse_edition(value)?),
             "--env" => self.variables.push(parse_variable(value)?),
             "--output" => self.output = value,
@@ -964,7 +1028,8 @@ fn writes_unproved(step: Step) -> bool {
         | Step::Theorem
         | Step::Typing
         | Step::Verdict
-        | Step::TestList => false,
+        | Step::TestList
+        | Step::ContractList => false,
     }
 }
 
@@ -1000,6 +1065,7 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "typing" => Ok(Step::Typing),
         "verdict" => Ok(Step::Verdict),
         "test-list" => Ok(Step::TestList),
+        "contract-list" => Ok(Step::ContractList),
         _ => Err(String::from(USAGE)),
     }
 }

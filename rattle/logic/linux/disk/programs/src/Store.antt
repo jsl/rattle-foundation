@@ -1,0 +1,207 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Database::save` and `Database::open` of `stack/db/src/store.rs`, as a transcript.
+--
+-- `save` writes all tables to `<path>.partial`, flushes it, renames it over `<path>` and flushes the
+-- folder. It returns `Ok` only if each of these calls succeeded, so the run in `save_is_safe` is the
+-- one that ends in `Ok`. A run that fails at the folder is `an_error_at_the_folder`.
+
+from Prim.Native.Nat use ℕ
+from RattleDisk.Disk use
+    Action, AfterCrash, AtEveryPoint, Bytes, Disk, Name, act, create, created, read, rename, same,
+    sync_file, sync_folder
+from RattleDisk.Replace use
+    Holds, OldOrNew, holds_reads, no_rename_no_change, replace, replace_is_durable,
+    replace_is_old_or_new, writes
+from RattleDiskCalls.Effect use Paths, System
+from RattleDiskCalls.Program use
+    Asks, Creates, Fit, called, pieces, pieces_and_the_rest, replace_asks, replace_calls, unwritten,
+    write_all, writing_asks
+from RattleLinux.SystemCalls use has_only
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, flatten, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- `file::encode` and `file::decode`. The crate's tests cover that one undoes the other. Here that is
+-- a premise.
+pub record Format : Type 1 where
+  pub Tables : Type 0
+  pub empty : Tables  -- `Tables::new()`
+  pub encode : Tables → Bytes
+  pub decode : Bytes → Option Tables
+  pub decodes : (tables : Tables) → decode (encode tables) ≡ some tables
+
+mod _ (format : Format) (folder : ℕ) (name partial : Name) where
+  -- What `open` makes of the file: no file is an empty database, and one that can't be read whole is
+  -- refused, which is `none` here.
+  abbrev pub opened : Option Bytes → Option format.Tables
+  opened none = some format.empty
+  opened (some bytes) = format.decode bytes
+
+  abbrev pub open_gives : Disk → Option format.Tables
+  open_gives disk = opened (read disk folder name)
+
+  -- `open` gives these tables, and still does after any crash.
+  pub record Keeps (tables : format.Tables) (disk : Disk) : Type 0 where
+    pub value : Option Bytes
+    pub holds : Holds folder name partial value disk
+    pub gives : opened value ≡ some tables
+
+  abbrev pub OldOrNewTables : (old new : format.Tables) → Disk → Type 0
+  OldOrNewTables old new disk = Keeps old disk ⊎ Keeps new disk
+
+  -- That is what a caller sees.
+  pub keeps_opens : (tables : format.Tables) (disk : Disk)
+      → same partial name ≡ false
+      → same name partial ≡ false
+      → Keeps tables disk
+      → open_gives disk ≡ some tables
+  keeps_opens tables disk apart apart_too it =
+      ap opened (holds_reads name partial apart apart_too folder disk it.holds) ∙ it.gives
+
+  every_point : {P Q : Disk → Type 0} (disk : Disk) (actions : List Action)
+      → ((at : Disk) → P at → Q at)
+      → AtEveryPoint P disk actions
+      → AtEveryPoint Q disk actions
+  every_point disk [] all it = all disk it
+  every_point disk (action ∷ rest) all it =
+      (all disk it.0, every_point (act disk action) rest all it.1)
+
+  the_first_points : {P : Disk → Type 0} (disk : Disk) (first second : List Action)
+      → AtEveryPoint P disk (first ++ second)
+      → AtEveryPoint P disk first
+  the_first_points disk [] [] it = it
+  the_first_points disk [] (_ ∷ _) it = it.0
+  the_first_points disk (action ∷ first) second it =
+      (it.0, the_first_points (act disk action) first second it.1)
+
+  -- `save` with the writes that Linux took, which `write_all` repeats until nothing is left.
+  pub save_is_safe :
+      (paths : Paths) (now : System) (old new : format.Tables)
+      (partial_path path folder_path : Bytes) (flags folder_flags descriptor folder_descriptor : ℕ)
+      (counts : List ℕ)
+      → same partial name ≡ false
+      → same name partial ≡ false
+      → paths.folder partial_path ≡ none
+      → paths.place partial_path ≡ some (folder, partial)
+      → paths.place path ≡ some (folder, name)
+      → paths.folder folder_path ≡ some folder
+      → Creates paths flags
+      → has_only folder_flags 0x9_0100 ≡ true
+      → Fit (format.encode new) counts
+      → unwritten (format.encode new) counts ≡ []
+      → Keeps old now.disk
+      → (actions : List Action) × (after : System) × Asks paths now
+          (replace_calls paths partial_path path folder_path flags folder_flags descriptor
+            folder_descriptor
+            (format.encode new)
+            counts)
+          actions after
+        × AtEveryPoint (AfterCrash (OldOrNewTables old new)) now.disk actions
+        × Keeps new after.disk
+  save_is_safe paths now old new partial_path path folder_path flags folder_flags descriptor
+        folder_descriptor counts apart apart_too isnt_folder partial_is path_is folder_is creates
+        only_reads fit all_written it =
+      let bytes : Bytes = format.encode new in
+      let whole : flatten (pieces bytes counts) ≡ bytes =
+        sym (append-nil _)
+        ∙ ap (λ rest. flatten (pieces bytes counts) ++ rest) (sym all_written)
+        ∙ pieces_and_the_rest bytes counts in
+      let gives_new : opened (some (flatten (pieces bytes counts))) ≡ some new =
+        ap format.decode whole ∙ format.decodes new in
+      let asked =
+        replace_asks paths now partial_path path folder_path flags folder_flags descriptor
+          folder_descriptor folder name partial bytes counts isnt_folder partial_is path_is
+          folder_is creates only_reads fit in
+      (_, _, asked.1,
+        every_point
+          {P = AfterCrash
+            (OldOrNew folder name partial it.value (some (flatten (pieces bytes counts))))}
+          {Q = AfterCrash (OldOrNewTables old new)} now.disk
+          (replace folder name partial (created now.disk folder partial) (pieces bytes counts))
+          (λ at safe after crash. elim (safe after crash) [
+            | inl holds ↦ inl (record { value = it.value; holds = holds; gives = it.gives })
+            | inr holds ↦ inr (record { value = _; holds = holds; gives = gives_new })
+          ])
+          (replace_is_old_or_new name partial apart apart_too folder now.disk (pieces bytes counts)
+            it.holds),
+        record {
+          value = _;
+          holds =
+              replace_is_durable name partial apart apart_too folder now.disk (pieces bytes counts)
+                it.holds;
+          gives = gives_new;
+        })
+
+  -- When the folder can't be opened or flushed, `save` gives an error after the rename. Then, and
+  -- after any crash, the old tables are there or the new ones. A folder that can't be opened changes
+  -- nothing. For an `fsync` that fails, this is the disk as it was when that call came.
+  pub an_error_at_the_folder : (old new : format.Tables) (disk : Disk) (pieces : List Bytes)
+      → same partial name ≡ false
+      → same name partial ≡ false
+      → flatten pieces ≡ format.encode new
+      → Keeps old disk
+      → AtEveryPoint (AfterCrash (OldOrNewTables old new)) disk (
+          (create folder partial ∷ writes (created disk folder partial) 0 pieces)
+          ++ [ sync_file (created disk folder partial), rename folder partial name ])
+  an_error_at_the_folder old new disk pieces apart apart_too whole it =
+      let file : ℕ = created disk folder partial in
+      let start : List Action = create folder partial ∷ writes file 0 pieces in
+      let gives_new : opened (some (flatten pieces)) ≡ some new =
+        ap format.decode whole ∙ format.decodes new in
+      let all =
+        every_point {P = AfterCrash (OldOrNew folder name partial it.value (some (flatten pieces)))}
+          {Q = AfterCrash (OldOrNewTables old new)} disk (replace folder name partial file pieces)
+          (λ at safe after crash. elim (safe after crash) [
+            | inl holds ↦ inl (record { value = it.value; holds = holds; gives = it.gives })
+            | inr holds ↦ inr (record { value = _; holds = holds; gives = gives_new })
+          ])
+          (replace_is_old_or_new name partial apart apart_too folder disk pieces it.holds) in
+      the_first_points disk (start ++ [ sync_file file, rename folder partial name ])
+        [ sync_folder folder ]
+        (subst (AtEveryPoint (AfterCrash (OldOrNewTables old new)) disk)
+          (sym (
+            append_assoc start [ sync_file file, rename folder partial name ]
+              [ sync_folder folder ]))
+          all)
+
+  -- A `save` that a `write` stops part of the way gives an error, and the old tables are still there.
+  pub a_failed_save_keeps_the_old :
+      (paths : Paths) (now : System) (old new : format.Tables) (partial_path : Bytes)
+      (flags descriptor : ℕ) (counts : List ℕ)
+      → same partial name ≡ false
+      → same name partial ≡ false
+      → paths.folder partial_path ≡ none
+      → paths.place partial_path ≡ some (folder, partial)
+      → Creates paths flags
+      → Fit (format.encode new) counts
+      → Keeps old now.disk
+      → (actions : List Action) × (after : System) × Asks paths now
+          (called "open" [ flags, 0o666 ] [ partial_path ] descriptor
+            ∷ write_all descriptor (format.encode new) counts)
+          actions after
+        × AtEveryPoint (AfterCrash (Keeps old)) now.disk actions
+        × Keeps old after.disk
+  a_failed_save_keeps_the_old paths now old new partial_path flags descriptor counts apart apart_too
+        isnt_folder partial_is creates fit it =
+      let bytes : Bytes = format.encode new in
+      let asked =
+        writing_asks paths now partial_path flags descriptor folder partial bytes counts isnt_folder
+          partial_is creates fit in
+      let kept =
+        no_rename_no_change name partial apart apart_too folder now.disk (pieces bytes counts)
+          it.holds in
+      (_, _, asked.1,
+        every_point {P = AfterCrash (Holds folder name partial it.value)}
+          {Q = AfterCrash (Keeps old)} now.disk
+          (create folder partial ∷ writes (created now.disk folder partial) 0 (pieces bytes counts))
+          (λ at safe after crash. record {
+            value = it.value;
+            holds = safe after crash;
+            gives = it.gives;
+          })
+          kept.0,
+        record { value = it.value; holds = kept.1; gives = it.gives })

@@ -36,7 +36,9 @@
 #    `os/linux.rt`, so that none of the area answers -38;
 #  * the programs of `std_windows/windows/` (which need a Windows machine to run) compile for Windows;
 #  * the closed list of Windows functions that a program may import (`compiler/backend/windows`) is what the
-#    `extern "win64"` blocks of `os/windows/` declare, so a new declaration without its row in the list fails here.
+#    `extern "win64"` blocks of `os/windows/` declare, so a new declaration without its row in the list fails here;
+#  * `library/std/windows-sdk/check.py` can read all of `os/windows/` that it compares with the Windows SDK, and has the
+#    SDK's names for every struct (the comparison itself needs a Windows machine with MSVC).
 set -euo pipefail
 
 rattle=$(realpath -s "$RATTLE")
@@ -47,6 +49,7 @@ mkdir -p "$work"
 cd "$work"
 
 python3 -B "$here/../../compiler/backend/windows/check/windows_imports.py" --check "$here/../.."
+python3 -B "$library/std/windows-sdk/check.py" cpp sdk_check.cpp
 
 crates=(core global os access heap alloc std)
 list=$(IFS=,; echo "${crates[*]}")
@@ -367,7 +370,7 @@ status=0
 [[ $status == 0 ]] || { echo "sleep.exe exits with $status, the number of the check that failed"; exit 1; }
 
 # The programs that run on a Windows machine (`std_windows/windows/`) compile for Windows.
-for program in args/argprint env/environment env/exitcode env/paths net/calls net/inherit net/join net/names net/options net/tcp \
+for program in args/argprint env/environment env/exitcode env/paths extensions net/calls net/inherit net/join net/names net/options net/tcp \
     streams/stdin; do
     rm -rf program
     mkdir -p program
