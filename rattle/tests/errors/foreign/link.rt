@@ -59,3 +59,12 @@ unsafe extern "Rust" {}
 
 #[link(name = "a")]
 fn not_a_block() {}
+
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {}
+
+#[link(name = "a", wasm_import_module = "env")]
+unsafe extern "C" {}
+
+#[link(wasm_import_module)]
+unsafe extern "C" {}

@@ -71,6 +71,7 @@ fn is_dll(dll: &str, library: &str) -> bool {
 /// The name in `#[link(name = "..", kind = "..")]`, and whether the kind is `raw-dylib`. With no kind it is `dylib`.
 fn library<'s>(attribute: Attribute<'s>) -> Outcome<(&'s str, bool)> {
     let malformed = Err((attribute.name().span(), Error::MalformedAttribute));
+    let unsupported = Err((attribute.name().span(), Error::Unsupported(Feature::LinkArgument)));
     if attribute.value().is_some() {
         return malformed;
     }
@@ -93,11 +94,13 @@ fn library<'s>(attribute: Attribute<'s>) -> Outcome<(&'s str, bool)> {
             kind = Some(text);
         } else if is_word(place, "modifiers") || is_word(place, "import_name_type") {
             has_more = true;
+        } else if is_word(place, "wasm_import_module") && attribute.arguments().len() == 1 {
+            // (Rust takes no other argument beside it)
+            return unsupported;
         } else {
             return malformed;
         }
     }
-    let unsupported = Err((attribute.name().span(), Error::Unsupported(Feature::LinkArgument)));
     match (name, kind) {
         (Some(_), None | Some("dylib" | "raw-dylib")) if has_more => unsupported,
         (Some(name), None | Some("dylib")) => Ok((name, false)),
