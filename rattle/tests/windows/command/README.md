@@ -25,6 +25,7 @@ It ends with `command: N of M lines as Rust prints them`, and the same for `list
 
 `lists/main.rs` gives random argument lists to a program (1000) and to a `.cmd` file (690, and 22 written by hand to make `cmd.exe` run
 something). They come from fixed seeds. For the program it prints only the lists that did not arrive as they were, for the script every
-list, and at the end how many commands an argument could run, which has to be 0. `lists/expected.txt` is from rustc 1.98.1 on
-Windows 11. The child is the same program, so a mistake in how `std` writes a command line that its own `std::env::args` undoes would
-not show here.
+list, and at the end how many commands an argument written by hand could run, which has to be 0. The random lists have
+no letters for such a command: for them, only the comparison with `lists/expected.txt` shows an argument that got out of its quotes.
+That file is from rustc 1.98.1 on Windows 11. The child is the same program, so a mistake in how `std` writes a command line that its
+own `std::env::args` undoes would not show here.
