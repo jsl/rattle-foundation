@@ -9,7 +9,8 @@
 # DIR is the unpacked package (rattle.exe, build.cmd and std\). Each step prints one line. The exit code is the number of the
 # first step that failed, 0 if none. -O3 reserves about 9 GB of memory that Windows can still promise, so run this alone.
 # The expected output is made by the quick build, so a wrong answer of -O3 is a difference between the two builds. Rust gives the same
-# output as the quick build (checked once, with rustc on the same machine), but for the raw numbers in last_error; expected.txt holds it.
+# output as the quick build (checked once, with rustc on the same machine), but for the raw
+# numbers and the error's text in last_error; expected.txt holds it.
 # -Plant NAME breaks the test on purpose, so that a step that stays green is seen: missing (std\core.rtb is taken away: step 1),
 # expected (a wrong expected.txt: step 3).
 param(

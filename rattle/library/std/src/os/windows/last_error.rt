@@ -5,17 +5,35 @@
 //! plain code that the tests also run on Linux.
 
 use crate::io::Error;
-use crate::os::windows::error::errno_of;
+use crate::os::windows::error::{ENAMETOOLONG, ETIMEDOUT, errno_of};
 use crate::os::windows::kernel32::GetLastError;
 
 impl Error {
-    /// The error of the call of Windows that has just failed on this thread, Winsock's too. Call it right after that
-    /// one: any other call, also one that `std` makes, can change the error. `raw_os_error` of it is Linux's number, as
-    /// of every error of `std`, and not the one that `GetLastError` gives, so match on `kind`. If no call has failed, the
-    /// last error may be 0, which gives `EIO`.
+    /// The last error that Windows keeps for this thread (`GetLastError`). It says why a call failed only if that call
+    /// is documented to set it, or is one of Winsock's that report with `WSAGetLastError`, such as `connect`, and only
+    /// right after it: any other call, also one of `std`, can change it. `raw_os_error` of it is Linux's number, as of
+    /// every error of `std` that has a number, and not what `GetLastError` gives, so match on `kind`. That is Rust
+    /// 1.98.1's for each code that it has a kind for, but for its unstable `TooManyOpenFiles` and `FilesystemLoop`,
+    /// which `ErrorKind` lacks. The text is that of Linux's number and can name another cause: `ERROR_INVALID_NAME`
+    /// prints "File name too long". Some have a kind only here: `ERROR_SHARING_VIOLATION` is `ResourceBusy`. A last
+    /// error of 0 gives `EIO`.
     #[partial]
     #[unconfined]
     pub fn last_os_error() -> Error {
-        Error::from_raw_os_error(errno_of(GetLastError()) as i32)
+        Error::from_raw_os_error(errno_by_rust(GetLastError()) as i32)
+    }
+}
+
+/// `errno_of`, but for three codes to which that gives, for the calls of `std`, a number whose kind isn't Rust's. Here they
+/// get a number that has Rust's. The other three such codes (see `error.rt`) stay: `ErrorKind` lacks their kinds.
+#[partial]
+#[unconfined]
+fn errno_by_rust(code: u32) -> u16 {
+    match code {
+        // ERROR_INVALID_NAME, ERROR_BAD_PATHNAME: InvalidFilename
+        123 | 161 => ENAMETOOLONG,
+        // ERROR_OPERATION_ABORTED: TimedOut
+        995 => ETIMEDOUT,
+        _ => errno_of(code),
     }
 }

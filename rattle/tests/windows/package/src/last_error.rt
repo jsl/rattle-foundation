@@ -4,13 +4,17 @@
 #![dialect(Rust)]
 
 //! `last_os_error` right behind the call that failed. Between the two the program may not call Windows, whatever the
-//! compiler puts there, since that could change the error.
+//! compiler puts there, since that could change the error. The numbers and the text are Linux's; Rust prints Windows'.
 
 use std::io::Error;
 use std::net::TcpListener;
+use std::{env, fs, process, ptr};
 
 unsafe extern "system" {
     fn GetFileAttributesW(name: *const u16) -> u32;
+    fn CreateFileW(
+        name: *const u16, access: u32, share: u32, security: *const u8, creation: u32, flags: u32, template: usize,
+    ) -> usize;
     fn SetLastError(code: u32);
     fn closesocket(socket: usize) -> i32;
 }
@@ -20,7 +24,11 @@ fn say(what: &str, error: Error) {
 }
 
 fn main() {
-    let names = ["C:\\no such file\0", "C:\\no such folder\\file\0"].map(|name| name.encode_utf16().collect::<Vec<u16>>());
+    // a new folder, so that nothing is in it
+    let folder = env::temp_dir().join(format!("last_error-{}", process::id()));
+    fs::create_dir(&folder).unwrap();
+    let inside = |name: &str| format!("{}\\{name}\0", folder.to_str().unwrap()).encode_utf16().collect::<Vec<u16>>();
+    let names = [inside("no such file"), inside("no such folder\\file")];
     let mut failed = 0u32;
     for i in 0..names.len() {
         // (the index and the sum are checked)
@@ -30,6 +38,15 @@ fn main() {
     }
     println!("{failed} failed");
 
+    // ERROR_INVALID_NAME: OPEN_EXISTING is 3
+    let bad = inside("a?b");
+    let handle = unsafe { CreateFileW(bad.as_ptr(), 0, 0, ptr::null(), 3, 0, 0) };
+    let error = Error::last_os_error();
+    println!("{error}");
+    say("open a name that Windows doesn't allow", error);
+    assert_eq!(handle, usize::MAX);
+    fs::remove_dir(&folder).unwrap();
+
     // std starts Winsock for its first socket
     let _listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let closed = unsafe { closesocket(usize::MAX) };
@@ -37,7 +54,7 @@ fn main() {
     say("close what is no socket", error);
     assert_ne!(closed, 0);
 
-    // ERROR_SUCCESS is no error, and there is no number of Linux for it: it comes out as EIO, 5. Rust says 0 here.
+    // ERROR_SUCCESS is no error, and there is no number of Linux for it: it comes out as EIO, 5.
     unsafe { SetLastError(0) };
     let error = Error::last_os_error();
     say("nothing has failed", error);

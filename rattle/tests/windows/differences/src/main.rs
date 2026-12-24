@@ -50,7 +50,7 @@ fn main() {
     udp();
     clocks();
     waiting();
-    own_calls();
+    own_calls(&folder);
 }
 
 fn names() {
@@ -330,19 +330,30 @@ fn waiting() {
 
 unsafe extern "system" {
     fn GetFileAttributesW(name: *const u16) -> u32;
+    fn SetLastError(code: u32);
     fn WSASocketW(family: i32, kind: i32, protocol: i32, info: *const u8, group: u32, flags: u32) -> usize;
     fn connect(socket: usize, address: *const u8, length: i32) -> i32;
     fn closesocket(socket: usize) -> i32;
 }
 
-/// What `last_os_error` says of calls that the program makes itself. Its number differs, and its kind doesn't.
-fn own_calls() {
+/// The codes that Rust 1.98.1 has a kind for (`decode_error_kind` of library/std/src/sys/io/error/windows.rs), and three
+/// that it has none for.
+const NAMED: [u32; 69] = [
+    2, 3, 4, 5, 8, 14, 15, 17, 19, 39, 53, 67, 80, 87, 109, 112, 120, 121, 123, 132, 145, 161, 170, 183, 206, 223, 232, 258, 267, 336,
+    594, 995, 1053, 1121, 1131, 1142, 1231, 1232, 1295, 1460, 1921, 5910, 7012, 7040, 8014, 8226, 9705, 13805, 15402, 15403, 10013,
+    10022, 10024, 10035, 10048, 10049, 10050, 10051, 10053, 10054, 10057, 10058, 10060, 10061, 10065, 10069, 0, 18, 65535,
+];
+
+/// What `last_os_error` says of calls that the program makes itself. Its number can differ. Of the codes in `NAMED`, its
+/// kind differs only where `ErrorKind` lacks Rust's (`TooManyOpenFiles`, `FilesystemLoop`). Of the codes from 0 to 69,999
+/// it has a kind for 16 others that Rust has none for, which are not printed. `gone` is a folder that this program has removed.
+fn own_calls(gone: &Path) {
     println!("# calls of Windows that fail");
     let failed = |what: &str, did_fail: bool| {
         let why = io::Error::last_os_error();
         println!("{what}: {:?}, {:?}", did_fail.then(|| why.kind()), why.raw_os_error());
     };
-    let name: Vec<u16> = "C:\\no such file\0".encode_utf16().collect();
+    let name: Vec<u16> = format!("{}\0", gone.to_str().unwrap()).encode_utf16().collect();
     let attributes = unsafe { GetFileAttributesW(name.as_ptr()) };
     failed("the attributes of a missing file", attributes == u32::MAX);
     // (the port of a client is taken, and nobody listens on it. std starts Winsock for its first socket)
@@ -356,4 +367,9 @@ fn own_calls() {
     unsafe { closesocket(socket) };
     let closed = unsafe { closesocket(socket) };
     failed("close a socket twice", closed != 0);
+    for code in NAMED {
+        unsafe { SetLastError(code) };
+        let why = io::Error::last_os_error();
+        println!("error {code}: {:?}", why.kind());
+    }
 }
