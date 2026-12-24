@@ -26,7 +26,7 @@ On Linux, `rattle/tests/unproved/std_windows.sh` writes the program without buil
 | Each struct of `types.rt` | Its size and alignment, and the offset and size of every field, in the header's struct. `check.py` lays out the Rust struct itself, by the rules of `repr(C)`. |
 | Handles (`handle.rt`) | 2,000 events, files and timers, and a pipe: each handle is a multiple of 4 and below 2^32. |
 | Sockets (`ws2_32.rt`) | `WSAStartup(2.2)` answers 2.2, then 600 TCP, UDP and IPv6 sockets: each `SOCKET` is a multiple of 4, below 2^32 and not `INVALID_SOCKET`. The network part keeps a socket as the low 32 bits of the `SOCKET`, as the file part does for a handle. |
-| The codes in `errno_of` | The number of each `ERROR_...` name that the comment above its arm gives, in the header. |
+| The codes in `errno_of` | The number of each name (`ERROR_...`, `WAIT_...`, `WSAE...` and others) that the comment above its arm gives, in the header. |
 | The `E...` numbers of `error.rt` | On Linux (`check.py errno`), `errno.E...` of the host. |
 
 ## What it does not check
@@ -35,6 +35,6 @@ On Linux, `rattle/tests/unproved/std_windows.sh` writes the program without buil
 - Pointer against integer. A `Handle` or a `*mut u8` agrees with any pointer and with no integer. A `usize` agrees with a pointer (a callback that is passed as 0) as well as with an 8-byte integer, so it does not tell the two apart. A `Socket` is a `usize` too, and the header's `SOCKET` is an 8-byte integer, so there it is exact: a `u32` or `i32` for a socket fails.
 - What a `*mut u8` points to. The header's type can be a struct that the Rust side writes as bytes: an address (`sockaddr`) or an option value (`setsockopt`) is passed so, and the check does not compare its size. `types.rt` has the layouts of the addresses and option structs that are meant to go there.
 - A function's doc, its `safe` or `unsafe`, `#[unconfined]`, and the meaning of a result. These are by reading Microsoft's page, which each doc names.
-- The rows of `errno_of` beyond their codes: which Linux number is the right one for a Windows code is a choice. The table follows Rust's `decode_error_kind` for Windows (`library/std/src/sys/io/error/windows.rs`) where that names the code, and reading Microsoft's pages for the rest.
+- The rows of `errno_of` beyond their codes: which Linux number is the right one for a Windows code is a choice. The table follows Rust's `decode_error_kind` for Windows (`library/std/src/sys/io/error/windows.rs`) where that names the code (but for the six that the module's text names), and reading Microsoft's pages for the rest.
 - Winsock's behavior: what a call answers, which error follows which failure, and the claims of a function's doc about them are from Microsoft's pages, not from a run (a run needs the network part's calls). The check shows that a socket is a number of the kind that the network part assumes, nothing more.
 - Another SDK or Windows version than the one that ran it (the output says which compiler and SDK), and 32-bit Windows, which `std` does not target.

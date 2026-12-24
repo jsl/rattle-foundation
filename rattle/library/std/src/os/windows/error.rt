@@ -7,11 +7,13 @@
 //!
 //! The table follows Rust's `decode_error_kind` for Windows where that has a kind, and Microsoft's words for the
 //! code where it does not ("System Error Codes", `win32/debug/system-error-codes--0-499-` and the pages after it).
+//! It differs from Rust's for 123, 161 and 995, which `last_os_error` has rows of its own for, and for 4, 1921 and 10024,
+//! whose kinds in Rust are unstable.
 //! A code that is not here is `EIO` (5). The numbers of the `E` constants are Linux's (`asm-generic/errno-base.h`
 //! and `errno.h`), and `check.py` in `windows-sdk/` compares them with a Linux host's. It also compares each code of the
 //! table with the number of the name that the comment above its arm gives, in the Windows SDK's `winerror.h`.
-//! Winsock's codes (10000 and up, `WSAE...`, from `WSAGetLastError`) are in the same table, since they do not clash
-//! with Win32's (below 10000). Each has the page of Microsoft's list of them:
+//! Winsock's codes (10000 to 11999, `WSAE...`, from `WSAGetLastError`) are in the same table, since `winerror.h` gives
+//! none of these numbers to an error of Win32. Each has the page of Microsoft's list of them:
 //! `win32/winsock/windows-sockets-error-codes-2`.
 
 use crate::os::windows::kernel32::GetLastError;
@@ -123,8 +125,12 @@ pub fn errno_of(code: u32) -> u16 {
         132 => ESPIPE,
         // ERROR_CALL_NOT_IMPLEMENTED
         120 => ENOSYS,
-        // ERROR_SEM_TIMEOUT, WAIT_TIMEOUT, ERROR_DRIVER_CANCEL_TIMEOUT, ERROR_COUNTER_TIMEOUT, ERROR_TIMEOUT
-        121 | 258 | 594 | 1121 | 1460 => ETIMEDOUT,
+        // ERROR_SEM_TIMEOUT, WAIT_TIMEOUT, ERROR_DRIVER_CANCEL_TIMEOUT, ERROR_SERVICE_REQUEST_TIMEOUT,
+        // ERROR_COUNTER_TIMEOUT, ERROR_TIMEOUT, ERROR_RESOURCE_CALL_TIMED_OUT, ERROR_CTX_MODEM_RESPONSE_TIMEOUT,
+        // ERROR_CTX_CLIENT_QUERY_TIMEOUT, FRS_ERR_SYSVOL_POPULATE_TIMEOUT, ERROR_DS_TIMELIMIT_EXCEEDED,
+        // DNS_ERROR_RECORD_TIMED_OUT, ERROR_IPSEC_IKE_TIMED_OUT, ERROR_RUNLEVEL_SWITCH_TIMEOUT,
+        // ERROR_RUNLEVEL_SWITCH_AGENT_TIMEOUT
+        121 | 258 | 594 | 1053 | 1121 | 1460 | 5910 | 7012 | 7040 | 8014 | 8226 | 9705 | 13805 | 15402 | 15403 => ETIMEDOUT,
         // ERROR_NO_SYSTEM_RESOURCES: what `DuplicateHandle`, `CreateFileW` and `CreatePipe` answer when the process has
         // all the handles that Windows gives one (about 16.7 million; measured on Windows Server 2025). Linux's word
         // for that is `EMFILE`, which `std`'s callers (`try_clone_to_owned`, `File::open`, `pipe`) already expect. The

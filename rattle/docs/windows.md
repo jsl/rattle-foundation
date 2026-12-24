@@ -145,6 +145,7 @@ systems with Rust is mostly right here too. These are the places where one that 
 | What the program does | Rust on Windows | Rattle on Windows |
 |---|---|---|
 | It reads `raw_os_error()`, or prints an error | Windows' number, and a text in the system's language | Linux's number and an English text: for a folder that isn't empty 39 and not 145. `kind()` is the same but for the rows below |
+| It calls Windows itself, and makes an error of `GetLastError()` or `WSAGetLastError()` with `io::Error::from_raw_os_error` | The right error | The number is read as Linux's, so `kind()` can be wrong. `io::Error::last_os_error()` gives the kind that Rust 1.98.1 gives, for each code that it has a stable one for. Of the codes from 0 to 69,999, 16 others have a kind here and none in Rust: `ERROR_LOCK_VIOLATION` is `WouldBlock` and `WSAEINTR` is `Interrupted` |
 | A socket's read runs into its timeout | `TimedOut` | `WouldBlock`. Ask for both, as Rust's documentation says |
 | It sets a socket's timeout to more than 24 days | Cut to 49 days | Cut to 24 days |
 | It receives a datagram into a buffer that is too small | An error | The part that fits. The rest is lost |
@@ -163,8 +164,8 @@ systems with Rust is mostly right here too. These are the places where one that 
 | It prints a name that is not valid UTF-16 | `\u{d800}` with `{:?}`, and one U+FFFD with `display()` | `\xED\xA0\x80`, and three U+FFFD. Such a name opens its file, as with Rust |
 | It joins the two halves of a surrogate pair with `OsString::push` | One character | The halves stay two for `to_str()` and `==`. Windows gets the same pair |
 
-[`tests/windows/differences`](../tests/windows/differences/README.md) prints all of them but the last two and the one on links, with the 100 lines or so of the
-same program that agree. It ran on Windows 11 on 24 December 2026, and was compared with rustc 1.97.1. It doesn't cover everything
+[`tests/windows/differences`](../tests/windows/differences/README.md) prints all of them but the last two, the one on links and the one on `from_raw_os_error`,
+with the 170 lines or so of the same program that agree. It ran on Windows 11 on 24 December 2026, and was compared with rustc 1.98.1. It doesn't cover everything
 that `std` has.
 
 ## What is missing

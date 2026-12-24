@@ -1,0 +1,7 @@
+the attributes of a file that isn't there: NotFound, Some(2)
+the attributes of a file that isn't there: NotFound, Some(2)
+2 failed
+File name too long (os error 36)
+open a name that Windows doesn't allow: InvalidFilename, Some(36)
+close what is no socket: Uncategorized, Some(88)
+nothing has failed: Uncategorized, Some(5)
