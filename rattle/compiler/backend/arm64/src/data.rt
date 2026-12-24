@@ -419,26 +419,31 @@ pub fn encode_constant(
     }
 }
 
-/// The function that a constant points to, if it has no other pointer.
+/// The function pointer in a constant, if only aggregates are around it, and all else in them is scalars and
+/// aggregates with no fields. Any other constant gives `None`, and then its static isn't redirected. The pointer is
+/// inside one field of each aggregate, so a loop finds it at any depth.
 #[partial]
 pub fn only_function(constant: &Constant<'_>) -> Option<ItemId> {
-    match constant {
-        Constant::Function(id, _) => Some(*id),
-        // Bytes, or nothing.
-        Constant::Aggregate(_, _, fields) if fields.len() == 0 => None,
-        Constant::Aggregate(_, _, fields) => {
-            let mut found: Option<ItemId> = None;
-            for field in fields.clone() {
-                match field {
-                    Constant::Scalar(_, _) => {}
-                    Constant::Aggregate(_, _, inner) if inner.len() == 0 => {}
-                    _ if found.is_some() => return None,
-                    _ => found = Some(only_function(&field)?),
-                }
+    let mut fields = match constant {
+        Constant::Function(id, _) => return Some(*id),
+        Constant::Aggregate(_, _, fields) => fields.clone(),
+        _ => return None,
+    };
+    loop {
+        let mut found = None;
+        for field in fields {
+            match field {
+                Constant::Scalar(_, _) => {}
+                Constant::Aggregate(_, _, inner) if inner.len() == 0 => {}
+                _ if found.is_some() => return None,
+                _ => found = Some(field),
             }
-            found
         }
-        _ => None,
+        fields = match found? {
+            Constant::Function(id, _) => return Some(id),
+            Constant::Aggregate(_, _, inner) => inner,
+            _ => return None,
+        };
     }
 }
 
