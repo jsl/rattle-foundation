@@ -3,7 +3,7 @@
 
 //! Linking a whole program for Windows. No theorem covers this module.
 
-use crate::dll::Image;
+use crate::dll::{Image, Kind};
 use crate::enter::{self, Callbacks};
 use crate::image::{Dll, link_pe};
 use crate::imports::{self, Entries, Lists};
@@ -29,9 +29,12 @@ pub enum Error {
     /// The program calls this foreign function in C's convention, which Windows does not follow: a call through a
     /// pointer, or any call without an `--image`.
     CalledAsC(Name),
-    /// The program calls this function in C's convention (`extern "C"`, or a shim) and the DLL of `--image` has no
+    /// The program uses this function in C's convention (`extern "C"`, or a shim) and the DLL of `--image` has no
     /// export of that name. The first name is the DLL's file name.
     Lacks(String, Name),
+    /// The program uses this function in C's convention (a call or a pointer), and what the DLL of `--image` exports under
+    /// that name is data. The first name is the DLL's file name.
+    IsData(String, Name),
     /// The program declares this function with `extern "C"`, and the closed list of Windows functions has the name.
     WindowsName(Name),
     /// The import table would have more slots than `imports::MAX_SLOT`.
@@ -56,6 +59,10 @@ impl Error {
             )),
             Error::Lacks(dll, name) => Some(format!(
                 "{dll} lacks `{}`, so build it again with the functions that this program's `extern \"C\"` declarations and shims name",
+                name.as_str()
+            )),
+            Error::IsData(dll, name) => Some(format!(
+                "{dll} exports `{}` as data (its address is in a section that holds no code), and the program declares it as a function and uses it",
                 name.as_str()
             )),
             Error::WindowsName(name) => Some(format!(
@@ -88,7 +95,7 @@ impl Error {
 /// that Windows would call and that is not `extern "win64"` is refused (`Error::Callback`): C's convention is System V's,
 /// and `std`'s call at a thread's end is made by the hosted runtime, which a Windows program does not have.
 ///
-/// With an `image` (a DLL, `--image`), the functions that the program calls in C's convention, `extern "C"` ones and
+/// With an `image` (a DLL, `--image`), the functions that the program uses in C's convention, `extern "C"` ones and
 /// the shims of `extern "Rust"`, are imported from it by name and called in Microsoft's convention, which is C's
 /// on Windows (`adapters::add_windows`). The rules:
 ///
@@ -97,10 +104,12 @@ impl Error {
 /// - So a name is one function. An `extern "C"` declaration whose name is in the closed list, or is one of the runtime's
 ///   13, is refused (`WindowsName`), and an `extern "win64"` name that is not in the list is refused though the
 ///   DLL exports it (`NotImportable`).
-/// - A function that the program calls and the DLL doesn't export is refused (`Lacks`). The functions that the
-///   program declares and doesn't call need not be there, and the DLL's other exports are not used.
+/// - The program uses a function if code or data that `main` reaches calls it or holds its address. One that it uses and the
+///   DLL doesn't export is refused (`Lacks`), and so is one whose name is data in the DLL (`IsData`), since a call would
+///   jump into the data. The functions that the program only declares need not be there, and the DLL's other exports are
+///   not used.
 /// - The DLL's functions are the last in the table, in the order of their names, under the DLL's file name.
-///   When the program calls none, the table has no DLL, and the program starts without it.
+///   When the program uses none, the table has no DLL, and the program starts without it.
 ///
 /// Without an image nothing changes: a call in C's convention is refused (`CalledAsC`).
 ///
@@ -149,8 +158,10 @@ pub fn link_imports(
         if imports::is_windows_name(name.as_str()) {
             return Err(Error::WindowsName(name.clone()));
         }
-        if !image.exports(name.as_str()) {
-            return Err(Error::Lacks(image.name().to_string(), name.clone()));
+        match image.export(name.as_str()) {
+            Some(Kind::Function) => {}
+            Some(Kind::Data) => return Err(Error::IsData(image.name().to_string(), name.clone())),
+            None => return Err(Error::Lacks(image.name().to_string(), name.clone())),
         }
         from_dll.push(name.clone());
     }

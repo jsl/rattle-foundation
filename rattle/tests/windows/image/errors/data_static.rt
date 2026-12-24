@@ -1,0 +1,14 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_version` is data in the DLL, and a static of the program holds its address, as that of a function: the link names it.
+unsafe extern "C" {
+    fn image_version() -> u32;
+}
+
+static FUNCTION: unsafe extern "C" fn() -> u32 = image_version;
+
+fn main() -> u8 {
+    let _function = std::hint::black_box(&FUNCTION);
+    0
+}

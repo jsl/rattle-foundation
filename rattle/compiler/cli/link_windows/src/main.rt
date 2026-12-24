@@ -10,7 +10,7 @@
 //!
 //! It reads the objects as `link` does. The foreign code of a Windows program is the functions of Windows that it declares
 //! with `extern "win64"`, which the executable imports (`windows::imports`), and with an `--image FILE`, which is a DLL,
-//! the functions that it calls in C's convention (`extern "C"`, and the shims of `extern "Rust"`), which the executable
+//! the functions that it uses in C's convention (`extern "C"`, and the shims of `extern "Rust"`), which the executable
 //! imports from that DLL by name (`windows::dll`). Windows looks for the DLL, by its file name, where it looks for any DLL
 //! that a program imports, beginning with the folder of the program: see `docs/REFERENCE.md`.
 

@@ -2,7 +2,8 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """fuzz.py GOOD.dll PROGRAM.object LIBDIR LINKER OUTDIR RUNS: changes one to four bytes of the DLL's headers and export tables (with a fixed
-seed, so a run is the same each time) and links PROGRAM.object against each copy. The answer has to be a link (exit 0, a file) or a refusal
+seed, so a run is the same each time) and links PROGRAM.object against each copy. Each copy
+differs from the good DLL and from every copy before it. The answer has to be a link (exit 0, a file) or a refusal
 (exit 1, a first line that starts with `error:`, and no file). Any other exit code, a hang, or a refusal that says nothing is a failure."""
 import glob, os, random, struct, subprocess, sys
 
@@ -14,17 +15,22 @@ osize, = struct.unpack_from('<H', good, pe + 20)
 secs = pe + 24 + osize
 data_ptr, = struct.unpack_from('<I', good, secs + 40 + 20)
 data_size, = struct.unpack_from('<I', good, secs + 40 + 8)
-regions = list(range(0, secs + 80)) + list(range(data_ptr, data_ptr + data_size))
+regions = list(range(0, secs + 120)) + list(range(data_ptr, data_ptr + data_size))
 rng = random.Random(291)
 libs = ','.join('core os access heap global alloc std'.split())
 objects = sorted(glob.glob(os.path.join(lib, '*.object')))
 interesting = [0, 1, 0x7f, 0x80, 0xff]
 linked = refused = 0
+seen = {good}
 for run in range(runs):
-    d = bytearray(good)
-    for _ in range(rng.randint(1, 4)):
-        at = rng.choice(regions)
-        d[at] = rng.choice(interesting) if rng.random() < 0.5 else rng.randrange(256)
+    d = good
+    while d in seen:
+        d = bytearray(good)
+        for _ in range(rng.randint(1, 4)):
+            at = rng.choice(regions)
+            d[at] = rng.choice(interesting) if rng.random() < 0.5 else rng.randrange(256)
+        d = bytes(d)
+    seen.add(d)
     path = os.path.join(out, 'mutant.dll')
     open(path, 'wb').write(d)
     exe = os.path.join(out, 'mutant.exe')
@@ -43,4 +49,4 @@ for run in range(runs):
         sys.exit(f'FAIL: fuzz run {run}: exit {result.returncode}, stderr starts "{first[:200]}" (the DLL is kept as bad-{run}.dll)')
     linked += result.returncode == 0
     refused += result.returncode == 1
-print(f'OK   {runs} changed DLLs: {linked} linked, {refused} refused, none crashed')
+print(f'OK   {runs} different changed DLLs: {linked} linked, {refused} refused, none crashed')
