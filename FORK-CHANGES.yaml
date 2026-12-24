@@ -1415,3 +1415,5 @@ files:
   - {"path": "rattle/compiler/backend/link/proofs/Answers/Elf/BuildId.antt", "change": "edited", "why": "The proof of the contract of `hash_bytes`, and new names of known facts for `hash_rope` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Answers/Relink/Image.antt", "change": "edited", "why": "The proof of the contract of `hash_all` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Invariants/Relink/Image.antt", "change": "edited", "why": "The loop invariant for the contract of `hash_all` (#496)"}
+  - {"path": "rattle/library/std/src/lang/rust/collections/btree_set.rt", "change": "edited", "why": "`extend` takes references to `Copy` keys, as the other collections' does"}
+  - {"path": "rattle/library/std/tests/collections/loose_collections/src/main.rt", "change": "edited", "why": "A `BTreeSet` extended from references"}
