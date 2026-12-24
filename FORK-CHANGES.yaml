@@ -1397,12 +1397,12 @@ files:
   - {"path": "rattle/compiler/resolve/src/definitions/members.rt", "change": "edited", "why": "`is_in_use` goes by `Version`, so an unproved build of plain Rattle keeps the library's own comparisons."}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "`second_versions_test`: each method that the library has in two versions compiles in plain Rattle, with the checks at run time and without."}
   - {"path": "rattle/compiler/backend/link/BUILD.bazel", "change": "edited", "why": "It depends on `compiler/encoding`, whose checksum makes the build ids (#496)"}
-  - {"path": "rattle/compiler/backend/link/src/elf/build_id.rt", "change": "edited", "why": "The build id is made with the checksum of `compiler/encoding`: `FoldHasher` forgets what is before a certain number; the contracts of `hash_words` and `hash_bytes` say which hash they are (#496)"}
+  - {"path": "rattle/compiler/backend/link/src/elf/build_id.rt", "change": "edited", "why": "The build id is made with the checksum of `compiler/encoding`: `FoldHasher` forgets what is before a certain number; the contracts of `hash_words` and `hash_bytes` say which hash they are; how many words the pieces and the holes of a rope give is hashed too (#496)"}
   - {"path": "rattle/compiler/backend/link/src/relink/image.rt", "change": "edited", "why": "The new id of a patched executable is made with the checksum of `compiler/encoding`: `FoldHasher` could forget the first link and the patches before; the contract of `hash_all` says what it gives (#496)"}
-  - {"path": "rattle/compiler/backend/link/tests/src/relink.rt", "change": "edited", "why": "A test that the id after a patch depends on the first link (#496)"}
+  - {"path": "rattle/compiler/backend/link/tests/src/relink.rt", "change": "edited", "why": "Tests that the id after a patch depends on the first link, and that two ids stay different after the same patches (#496)"}
   - {"path": "rattle/compiler/backend/link/src/relink.rt", "change": "edited", "why": "Contracts of `Patch::offset` and `Patch::bytes`, for the proof of the new build id (#496)"}
   - {"path": "rattle/compiler/backend/link/specs/Internal.antt", "change": "edited", "why": "Names `BuildId`, what the build id of a patched executable is (#496)"}
   - {"path": "rattle/compiler/backend/link/specs/Lemmas.antt", "change": "edited", "why": "Names `BuildId`, the proof that the build id after some patches doesn't forget the one before them (#496)"}
-  - {"path": "rattle/compiler/backend/link/proofs/Answers/Elf/BuildId.antt", "change": "edited", "why": "The proof of the contract of `hash_bytes` (#496)"}
+  - {"path": "rattle/compiler/backend/link/proofs/Answers/Elf/BuildId.antt", "change": "edited", "why": "The proof of the contract of `hash_bytes`, and new names of known facts for `hash_rope` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Answers/Relink/Image.antt", "change": "edited", "why": "The proof of the contract of `hash_all` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Invariants/Relink/Image.antt", "change": "edited", "why": "The loop invariant for the contract of `hash_all` (#496)"}
