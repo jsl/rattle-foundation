@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """mkdll.py OUT.dll [--check RUSTC]: makes `image_test.dll` for x86-64 Windows on any system, with the standard library only.
 
-The DLL has a `.text` section with the code of CODE below and an `.edata` section with the export directory. Each function is
-exported under its own name, sorted by bytes as the loader needs. One more name is added: `image_forward`, a forwarder to
-`KERNEL32.GetCurrentProcessId`. There is no entry point (a DLL may have none) and no relocations: the code holds no address, and
-the file is linked for a base address of its own (flag `RELOCS_STRIPPED`), so the loader needs none.
+The DLL has a `.text` section with the code of CODE below, an `.edata` section with the export directory and a `.data` section with
+the variables of DATA. Each function is exported under its own name, sorted by bytes as the loader needs, and so is each variable. One
+more name is added: `image_forward`, a forwarder to `KERNEL32.GetCurrentProcessId`. There is no entry point (a DLL may have none) and no
+relocations: the code holds no address, and the file is linked for a base address of its own (flag `RELOCS_STRIPPED`), so the loader
+needs none.
 
 CODE is what `rustc -O` makes of `dll/image_test.rs` for an ELF object (the pinned toolchain has no Windows library, and these leaf
 functions need none), written out so that the test needs no compiler. `--check RUSTC` compiles that file and requires the same
@@ -18,6 +19,11 @@ import os, struct, subprocess, sys, tempfile
 BASE = 0x1_8000_0000
 ALIGN, FILE_ALIGN = 0x1000, 0x200
 FORWARDS = [("image_forward", "KERNEL32.GetCurrentProcessId")]
+
+# The exported variables, by their place in `.data`: `image_version` is 7 and in the file, and `image_counter` is one of the zeros after
+# what the file has.
+DATA = {"image_version": 0, "image_counter": 0x800}
+DATA_BYTES, DATA_MEMORY = struct.pack('<I', 7), 0x804
 
 # The code of each function, in Microsoft's x64 convention (arguments in rcx, rdx, r8, r9, then the stack above 32 bytes of shadow space).
 CODE = {
@@ -82,7 +88,8 @@ def pe(functions, forwards, dll_name):
     text_rva, data_rva = ALIGN, ALIGN
     text_raw = (len(text) + FILE_ALIGN - 1) // FILE_ALIGN * FILE_ALIGN
     data_rva = text_rva + (len(text) + ALIGN - 1) // ALIGN * ALIGN
-    exports = sorted([(n, ('code', offsets[n])) for n in functions] + [(n, ('forward', t)) for n, t in forwards])
+    exports = sorted([(n, ('code', offsets[n])) for n in functions] + [(n, ('forward', t)) for n, t in forwards] +
+                     [(n, ('data', at)) for n, at in DATA.items()])
     count = len(exports)
     head = 40
     at_functions = head
@@ -102,27 +109,32 @@ def pe(functions, forwards, dll_name):
     s = lambda at: data_rva + at_strings + at
     directory = struct.pack('<IIHHIIIIIII', 0, 0, 0, 0, s(dll_at), 1, count, count,
                             data_rva + at_functions, data_rva + at_names, data_rva + at_ordinals)
-    funcs = b''.join(struct.pack('<I', text_rva + a[1]) if a[0] == 'code' else struct.pack('<I', s(forward_at[n])) for n, a in exports)
+    vars_rva = data_rva + (size + ALIGN - 1) // ALIGN * ALIGN
+    address = {'code': lambda n, at: text_rva + at, 'data': lambda n, at: vars_rva + at, 'forward': lambda n, _: s(forward_at[n])}
+    funcs = b''.join(struct.pack('<I', address[kind](n, at)) for n, (kind, at) in exports)
     nm = b''.join(struct.pack('<I', s(name_at[n])) for n, _ in exports)
     ords = b''.join(struct.pack('<H', i) for i in range(count))
     data = directory + funcs + nm + ords + strings
     assert len(data) == size
     data_raw = (len(data) + FILE_ALIGN - 1) // FILE_ALIGN * FILE_ALIGN
     headers = 0x200
-    image_size = data_rva + (len(data) + ALIGN - 1) // ALIGN * ALIGN
+    vars_raw = (len(DATA_BYTES) + FILE_ALIGN - 1) // FILE_ALIGN * FILE_ALIGN
+    image_size = vars_rva + (DATA_MEMORY + ALIGN - 1) // ALIGN * ALIGN
     dos = bytearray(0x40); dos[:2] = b'MZ'; struct.pack_into('<I', dos, 0x3C, 0x40)
-    coff = struct.pack('<HHIIIHH', 0x8664, 2, 0, 0, 0, 240, 0x2000 | 0x0002 | 0x0020 | 0x0001)
-    opt = struct.pack('<HBBIIIIIQIIHHHHHHIIIIHHQQQQII', 0x20b, 14, 0, text_raw, data_raw, 0, 0, text_rva, BASE, ALIGN, FILE_ALIGN,
+    coff = struct.pack('<HHIIIHH', 0x8664, 3, 0, 0, 0, 240, 0x2000 | 0x0002 | 0x0020 | 0x0001)
+    opt = struct.pack('<HBBIIIIIQIIHHHHHHIIIIHHQQQQII', 0x20b, 14, 0, text_raw, data_raw + vars_raw, 0, 0, text_rva, BASE, ALIGN, FILE_ALIGN,
                       6, 0, 0, 0, 6, 0, 0, image_size, headers, 0, 3, 0x100, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
     dirs = [(0, 0)] * 16
     dirs[0] = (data_rva, len(data))
     opt += b''.join(struct.pack('<II', *x) for x in dirs)
     sec = lambda n, vs, rva, raw, ptr, fl: struct.pack('<8sIIIIIIHHI', n, vs, rva, raw, ptr, 0, 0, 0, 0, fl)
     table = sec(b'.text', len(text), text_rva, text_raw, headers, 0x60000020) + sec(b'.edata', len(data), data_rva, data_raw, headers + text_raw, 0x40000040)
+    table += sec(b'.data', DATA_MEMORY, vars_rva, vars_raw, headers + text_raw + data_raw, 0xC0000040)
     out = bytes(dos) + b'PE\0\0' + coff + opt + table
     assert len(out) <= headers
     out += b'\0' * (headers - len(out))
     out += text + b'\0' * (text_raw - len(text)) + data + b'\0' * (data_raw - len(data))
+    out += DATA_BYTES + b'\0' * (vars_raw - len(DATA_BYTES))
     return out
 
 
@@ -146,7 +158,7 @@ def main():
         print('the table CODE is what rustc makes of dll/image_test.rs')
     functions = {name: bytes.fromhex(code) for name, code in CODE.items()}
     open(out, 'wb').write(pe(functions, FORWARDS, os.path.basename(out)))
-    print(f"{out}: {len(functions)} functions and {len(FORWARDS)} forwarder")
+    print(f"{out}: {len(functions)} functions, {len(DATA)} variables and {len(FORWARDS)} forwarder")
 
 
 main()

@@ -1,0 +1,18 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_version` is data in the DLL, and the program only takes its address in its code, as that of a function: the link names it.
+unsafe extern "C" {
+    fn image_version() -> u32;
+}
+
+#[derive(Clone, Copy)]
+struct Holder {
+    function: unsafe extern "C" fn() -> u32,
+}
+
+fn main() -> u8 {
+    let holder = std::hint::black_box(Holder { function: image_version });
+    let _function = holder.function;
+    0
+}

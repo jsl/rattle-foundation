@@ -2,7 +2,7 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """broken.py GOOD.dll OUTDIR: writes broken copies of a DLL that mkdll.py made, each as CASE.dll with the text that the link's
-message has to contain in CASE.expect. The cases: the file cut at each structure, a count or an address of 0xFFFFFFFF, an address outside
+message has to contain in CASE.expect, and the names of the cases in cases.txt: OUTDIR can hold DLLs of an earlier run. The cases: the file cut at each structure, a count or an address of 0xFFFFFFFF, an address outside
 the file, a name without a zero at its end, names out of order, a name that is not printable, a file that is an ELF, a 32-bit PE, a program
 and a DLL with no exports. Each is made from the good file by changing the bytes of one field (or by cutting it), and nothing else."""
 import os, struct, sys
@@ -18,6 +18,7 @@ osize, = struct.unpack_from('<H', good, coff + 16)
 secs = pe + 24 + osize
 _, text_va, _, text_ptr = struct.unpack_from('<IIII', good, secs + 8)
 _, data_va, _, data_ptr = struct.unpack_from('<IIII', good, secs + 40 + 8)
+vars_size, vars_va, _, vars_ptr = struct.unpack_from('<IIII', good, secs + 80 + 8)
 data_size, = struct.unpack_from('<I', good, secs + 40 + 8)
 data_end = data_ptr + data_size
 functions, names = struct.unpack_from('<II', good, data_ptr + 20)
@@ -37,9 +38,10 @@ def patch(name, offset, width, value, expect):
 points = {0, 1, 2, 0x3b, 0x3c, 0x3d, 0x3f, 0x40, pe, pe + 3, pe + 4, pe + 23, pe + 24, opt + 2, opt + 107, opt + 108, opt + 111, opt + 112,
           opt + 119, opt + 239, secs, secs + 39, secs + 40, secs + 79, secs + 80, 0x1ff, 0x200, text_ptr + 1, data_ptr - 1, data_ptr, data_ptr + 1,
           data_ptr + 19, data_ptr + 20, data_ptr + 39, data_ptr + 40, at_functions - data_ptr + data_ptr + 1, at_names - 1, at_names, at_names + 1,
-          at_ordinals - 1, at_ordinals, at_ordinals + 1, data_end - 1}
+          at_ordinals - 1, at_ordinals, at_ordinals + 1, data_end - 1,
+          secs + 81, secs + 119, secs + 120, vars_ptr - 1, vars_ptr, vars_ptr + 1, vars_ptr + 4, len(good) - 1}
 points |= set(range(0, 0x100, 7)) | set(range(data_ptr, data_end, 7))
-for cut in sorted(p for p in points if p < data_end):
+for cut in sorted(p for p in points if p < len(good)):
     put(f'cut-{cut:05x}', good[:cut], "is not a PE file" if cut < 2 else GENERIC)
 
 patch('lfanew-ffffffff', 0x3c, 4, 0xFFFFFFFF, GENERIC)
@@ -68,7 +70,6 @@ patch('section-size-ffffffff', secs + 16, 4, 0xFFFFFFFF, GENERIC)
 patch('section-virtual-ffffffff', secs + 8, 4, 0xFFFFFFFF, GENERIC)
 patch('data-pointer-ffffffff', secs + 40 + 20, 4, 0xFFFFFFFF, GENERIC)
 patch('data-size-big', secs + 40 + 16, 4, 0x7FFFFFFF, GENERIC)
-patch('text-not-code', secs + 36, 4, 0x40000040, "not in a section that holds code")
 patch('functions-ffffffff', data_ptr + 20, 4, 0xFFFFFFFF, "more than 65535 export addresses")
 patch('functions-10000', data_ptr + 20, 4, 0x10000, "more than 65535 export addresses")
 patch('functions-ffff', data_ptr + 20, 4, 0xFFFF, GENERIC)
@@ -94,8 +95,9 @@ d = bytearray(good); struct.pack_into('<I', d, at_names + 4, first)
 put('name-twice', d, "not in strictly ascending order")
 patch('ordinal-ffff', at_ordinals, 2, 0xFFFF, "ordinal is not one of the export addresses")
 patch('ordinal-count', at_ordinals + 2, 2, names, "ordinal is not one of the export addresses")
-patch('function-address-7fffffff', at_functions, 4, 0x7FFFFFFF, "not in a section that holds code")
-patch('function-address-in-headers', at_functions, 4, 0x80, "not in a section that holds code")
+patch('function-address-7fffffff', at_functions, 4, 0x7FFFFFFF, "in none of its sections")
+patch('function-address-in-headers', at_functions, 4, 0x80, "in none of its sections")
+patch('function-address-past-data', at_functions, 4, vars_va + vars_size, "in none of its sections")
 patch('function-address-in-directory', at_functions, 4, data_va, GENERIC)
 # A name with a byte that is not printable ASCII, an empty name, and a name that has no zero before the end of its section.
 name_at = data_ptr + (first - data_va)
@@ -125,4 +127,5 @@ put('good-header-only', good[:0x200], GENERIC)
 for name, (data, expect) in cases.items():
     open(os.path.join(out, name + '.dll'), 'wb').write(data)
     open(os.path.join(out, name + '.expect'), 'w').write(expect)
+open(os.path.join(out, 'cases.txt'), 'w').write(''.join(name + '\n' for name in cases))
 print(f"{len(cases)} broken DLLs in {out}")

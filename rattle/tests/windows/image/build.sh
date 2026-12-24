@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # build.sh COMPILER LIBDIR OUT LINKER [RUSTC]: makes `image_test.dll` (mkdll.py), links each program of src/ against it with
-# `--image`, reads each import table back (imports_of.py), and requires that each program of errors/ is refused with its message, and that
-# each broken DLL of broken.py is refused. Run the files on Windows with run.cmd.
+# `--image`, reads each import table back (imports_of.py), and requires that each program of errors/ is refused with its message, that the
+# copies of variants.py are read as wanted, and that each broken DLL of broken.py is refused. Run the files on Windows with run.cmd.
 #
 # COMPILER is a `rattle` (or `bootstrap`) that makes the objects, LINKER is the program `link_windows`. LIBDIR holds the standard library built for
 # Windows (`--target x86_64-windows`): core, os, access, heap, global, alloc and std, each with .object, .interface and .codegen-interface, as for
@@ -95,6 +95,19 @@ refused() { # MESSAGE NAME [OPTION...]
 }
 for source in "$here"/errors/*.rt; do compile "$(basename "$source" .rt)" "$source"; done
 refused "image_test.dll lacks \`image_missing\`" missing --image "$dll"
+# Data of the DLL is no function: a call would jump into it. One variable is in the file, and the other is one of the zeros after it.
+refused "image_test.dll exports \`image_version\` as data" data --image "$dll"
+refused "image_test.dll exports \`image_counter\` as data" data_zeros --image "$dll"
+refused "image_test.dll exports \`image_version\` as data" data_address --image "$dll"
+refused "image_test.dll exports \`image_version\` as data" data_static --image "$dll"
+# Copies of the DLL that the link reads as valid, in which an export is something else (variants.py).
+python3 -B "$here/variants.py" "$dll" "$out"
+refused "image_test.dll exports \`image_add\` as data" calls --image "$out/no-code/image_test.dll"
+refused "image_test.dll lacks \`image_add\`" calls --image "$out/no-address/image_test.dll"
+for variant in overlap overlap-code-first; do
+  link data "$out/data.exe" --image "$out/$variant/image_test.dll"
+done
+echo "OK   an export in a section of data and in one with code is a function"
 refused "declares \`GetLastError\` with \`extern \"C\"\`" windows_name --image "$dll"
 refused "imports \`image_add\` from Windows, which is not in the list" win64_not_widened --image "$dll"
 # Without an `--image` nothing changes: a call in C's convention is refused.
@@ -110,8 +123,10 @@ refused "can't read $out/no-such.dll" calls --image "$out/no-such.dll"
 # Broken DLLs, made from the good one: each is refused with a message and exit 1, none crashes the link.
 python3 -B "$here/broken.py" "$dll" "$out/broken"
 failures=0
-for file in "$out"/broken/*.dll; do
-  case=$(basename "$file" .dll)
+broken=0
+while read -r case <&3; do
+  broken=$((broken + 1))
+  file=$out/broken/$case.dll
   set +e
   link none "$out/broken.exe" --image "$file" > /dev/null 2> "$out/broken/$case.stderr"
   code=$?
@@ -120,8 +135,8 @@ for file in "$out"/broken/*.dll; do
   if [ "$code" != 1 ] || ! head -1 "$out/broken/$case.stderr" | grep -qF -- "$expected"; then
     echo "FAIL: broken/$case: exit $code, wanted 1 and \"$expected\":"; head -3 "$out/broken/$case.stderr"; failures=$((failures + 1))
   fi
-done
+done 3< "$out/broken/cases.txt"
 [ "$failures" = 0 ] || exit 1
-echo "OK   $(ls "$out"/broken/*.dll | wc -l) broken DLLs refused"
+echo "OK   $broken broken DLLs refused"
 # And a good DLL with flipped bytes in its headers and tables: each answer is the link or a refusal, never anything else.
 python3 -B "$here/fuzz.py" "$dll" "$out/none.object" "$lib" "$linker" "$out/fuzz" "${FUZZ_RUNS:-300}"

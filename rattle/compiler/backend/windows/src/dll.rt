@@ -3,27 +3,33 @@
 
 //! The DLL that a Windows program is linked against (`--image FILE`): its file name, and the names that it exports.
 //!
-//! The interface is [`Image::new`] and [`Image::exports`]. It hides the PE file format: the DOS and COFF headers, the
+//! The interface is [`Image::new`] and [`Image::export`]. It hides the PE file format: the DOS and COFF headers, the
 //! section table that turns an address in memory (an RVA) into a place in the file, and the export directory with its
-//! three tables. The link learns two things only: the name that the import table writes for the DLL, and which of the
-//! functions that the program calls the DLL has.
+//! three tables. The link learns two things only: the name that the import table writes for the DLL, and whether a name
+//! that the program uses is a function of the DLL, data of it or neither.
 //!
 //! The file is bytes that somebody else made, so the reader trusts nothing in it. Every offset, count and string is
 //! checked against the file, and a sum is made with `checked_add` or `checked_mul`, so no number wraps. A file that is
 //! cut, that has a count of 0xFFFFFFFF, an address outside the file or a name without an end gives an [`Error`] and never
-//! a panic. Work is bounded by the file's size (at most `MAX_DLL_BYTES`), by `MAX_NAMES` names and by `MAX_NAME_BYTES`
-//! bytes for each name.
+//! a panic. Work is bounded by the file's size (at most `MAX_DLL_BYTES`), by `MAX_NAMES` names, by `MAX_NAME_BYTES`
+//! bytes for each name and, for a forwarder, by the size of the export directory: a DLL that is made for it can hold the
+//! link for minutes, with many names for one long forwarder.
 //!
 //! What counts as an export:
 //!
 //! - A name in the export directory whose address is not zero. The names have to be in strictly ascending byte order,
 //!   which is what the loader's binary search needs: it would not find a name of an unsorted table, though the table
 //!   lists it, and the program would fail to start. (The same rule refuses a name that is listed twice.)
-//! - Its address either lies in a section that holds code, or lies inside the export directory, which makes it a
-//!   forwarder to a function of another DLL (`OTHER.name`, `OTHER.#ordinal`). A forwarder counts: Windows follows it
-//!   when the program starts. Whether its target exists is not checked, so a forwarder to a missing function fails when
-//!   the program starts, as any missing import does.
+//! - Its address lies in a section. In one that holds code it is a function, and in any other it is data (a variable
+//!   that a C library exports), which no program may call.
+//! - Or its address lies inside the export directory, which makes it a forwarder to an export of another DLL
+//!   (`OTHER.name`, `OTHER.#ordinal`). A forwarder counts as a function: Windows follows it when the program starts. That
+//!   DLL is not read, so whether the target exists and is a function is not checked. A forwarder to a missing one fails
+//!   when the program starts, as any missing import does.
 //! - A name must be 1 to `MAX_NAME_BYTES` bytes of printable ASCII (0x20 to 0x7E).
+//!
+//! Two kinds of data pass for functions: data that the DLL keeps in a section with code, and a forwarder that leads to data
+//! in another DLL. A program that declares such a name as a function and calls it jumps into data.
 //!
 //! What is not read: the DLL's own name in its export directory, the ordinals that have no name (the program imports by
 //! name), the relocations, the imports of the DLL itself and its checksum. Nothing of the DLL is run or loaded here.
@@ -115,11 +121,27 @@ impl Error {
     }
 }
 
+/// What an exported name stands for.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    /// A function, which a program can call, or a forwarder.
+    Function,
+    /// Data: the address lies in a section, and in none that holds code.
+    Data,
+}
+
+#[derive(Drop)]
+struct Export {
+    name: String,
+    kind: Kind,
+}
+
 /// A DLL, as the link needs it.
 #[derive(Drop)]
 pub struct Image {
     name: String,
-    names: Vec<String>,
+    /// In ascending order of the names' bytes, each once.
+    exports: Vec<Export>,
 }
 
 impl Image {
@@ -141,7 +163,7 @@ impl Image {
         }
         Ok(Image {
             name,
-            names: exported_names(bytes)?,
+            exports: read_exports(bytes)?,
         })
     }
 
@@ -150,24 +172,19 @@ impl Image {
         &self.name
     }
 
-    /// The exported names, in ascending order of their bytes, each once.
-    pub fn names(&self) -> &[String] {
-        &self.names
-    }
-
-    /// Whether the DLL exports a function of this name.
-    pub fn exports(&self, name: &str) -> bool {
+    /// What the DLL exports under this name, if anything.
+    pub fn export(&self, name: &str) -> Option<Kind> {
         let wanted = name.as_bytes();
-        let (mut low, mut high) = (0, self.names.len());
+        let (mut low, mut high) = (0, self.exports.len());
         while low < high {
             let middle = low + (high - low) / 2;
-            match compare(self.names[middle].as_bytes(), wanted) {
-                0 => return true,
+            match compare(self.exports[middle].name.as_bytes(), wanted) {
+                0 => return Some(self.exports[middle].kind),
                 1 => high = middle,
                 _ => low = middle + 1,
             }
         }
-        false
+        None
     }
 }
 
@@ -338,17 +355,20 @@ impl Sections {
         Some(&rest[..usize::try_from(length).ok()?])
     }
 
-    /// Whether the address is in memory in a section that holds code.
-    fn is_code(&self, address: u64) -> bool {
+    /// What an export at this address is, by the section that has the address in memory. `None` if no section has it.
+    fn kind(&self, address: u64) -> Option<Kind> {
+        let mut found = None;
         for section in &self.all {
             if let Some(offset) = address.checked_sub(section.address)
                 && offset < section.memory
-                && section.holds_code
             {
-                return true;
+                if section.holds_code {
+                    return Some(Kind::Function);
+                }
+                found = Some(Kind::Data);
             }
         }
-        false
+        found
     }
 }
 
@@ -372,7 +392,7 @@ fn text(rest: &[u8], limit: u64, what: &'static str) -> Result<Vec<u8>, Error> {
     Err(Error::Invalid(what))
 }
 
-fn exported_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
+fn read_exports(bytes: &[u8]) -> Result<Vec<Export>, Error> {
     if bytes.len() as u64 > MAX_DLL_BYTES {
         return Err(Error::TooLarge);
     }
@@ -477,7 +497,7 @@ fn exported_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
         return Err(Error::Outside("the table of name ordinals"));
     };
 
-    let mut found: Vec<String> = Vec::new();
+    let mut found: Vec<Export> = Vec::new();
     let mut before: Vec<u8> = Vec::new();
     for index in 0..names {
         let (Some(name_at), Some(ordinal)) = (number(name_table, index * 4, 4), number(ordinal_table, index * 2, 2)) else {
@@ -499,8 +519,8 @@ fn exported_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
         let Some(address) = number(function_table, ordinal * 4, 4) else {
             return Err(Error::Outside("the table of export addresses"));
         };
-        let exported = if address == 0 {
-            false
+        let kind = if address == 0 {
+            None
         } else if address >= directory && address < directory_end {
             // A forwarder: "DLL.function" inside the export directory.
             let Some(rest) = sections.rest(bytes, address) else {
@@ -510,15 +530,16 @@ fn exported_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
             if !forwarder.contains(&b'.') {
                 return Err(Error::Invalid("a forwarder has no dot"));
             }
-            true
-        } else if sections.is_code(address) {
-            true
+            Some(Kind::Function)
         } else {
-            return Err(Error::Invalid("an exported function's address is not in a section that holds code"));
+            match sections.kind(address) {
+                Some(kind) => Some(kind),
+                None => return Err(Error::Invalid("an export's address is in none of its sections")),
+            }
         };
-        if exported {
+        if let Some(kind) = kind {
             match String::from_utf8(name.clone()) {
-                Ok(text) => found.push(text),
+                Ok(name) => found.push(Export { name, kind }),
                 Err(_) => return Err(Error::Invalid("an export name is not printable ASCII")),
             }
         }

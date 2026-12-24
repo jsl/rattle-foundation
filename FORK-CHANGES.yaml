@@ -962,6 +962,7 @@ files:
   - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "The message for a crate that does not list the target says what to write in its `#![targets]` line (#294)"}
   - {"path": "rattle/tests/language/errors/target.stderr", "change": "edited", "why": "The new wording of that message (#294)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What the message for an unlisted target says (#294)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`--image` takes a DLL that exports data beside functions, and refuses a program that uses a name that is data as a function"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Bring the `cargo rattle` sentence in \"What is missing\" up to date with its real commands and remaining gaps (#20)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `bodies::optimized` and `build::link_optimized` may do (#1296): what `compile` and `link` may do"}
   - {"path": "rattle/tests/config/search_depth.sh", "change": "edited", "why": "The errors it checks carry a code now (`error[moved-value]:`)"}

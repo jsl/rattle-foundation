@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_version` is data in the DLL, and the program calls it: the link names it.
+unsafe extern "C" {
+    safe fn image_version() -> u32;
+}
+
+fn main() -> u8 {
+    println!("{}", image_version());
+    0
+}

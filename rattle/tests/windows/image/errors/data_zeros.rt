@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_counter` is data in the DLL (a variable that is zero, so its bytes are not in the file), and the program calls it: the link
+// names it.
+unsafe extern "C" {
+    safe fn image_counter() -> u32;
+}
+
+fn main() -> u8 {
+    println!("{}", image_counter());
+    0
+}
