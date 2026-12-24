@@ -352,6 +352,7 @@ pub(crate) fn start(command: &Command, capture: bool) -> io::Result<Child> {
             take_output(parent_out),
             take_errors(parent_err),
         )),
+        // (with no number: Linux's `EINVAL` is another kind, and its `ENAMETOOLONG` says that the name is too long)
         Err(errno) => if errno == BAD_NAME {
             Err(Error::with_message(message!(InvalidFilename, "program path or current directory is not a valid name")))
         } else {

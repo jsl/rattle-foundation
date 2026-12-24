@@ -115,14 +115,16 @@ fn has_drive(name: &[u16]) -> bool {
         && name[1] == COLON
 }
 
-/// `directory`, a separator unless it ends in one, and `name`. A `name` with a drive stands alone.
+/// `directory`, a separator unless it ends in one, and `name`, as Rust's `Path::join`: a `name` with a drive stands alone,
+/// and a `directory` that is only a drive (`C:`) gets no separator. That is the drive's current folder, and `C:\` its root.
 #[partial]
 fn joined(directory: &[u16], name: &[u16]) -> Vec<u16> {
     if has_drive(name) {
         return copy_of(name);
     }
     let mut path = copy_of(directory);
-    if path.len() > 0 && !is_separator(path[path.len() - 1]) {
+    let only_drive = path.len() == 2 && has_drive(directory);
+    if path.len() > 0 && !only_drive && !is_separator(path[path.len() - 1]) {
         path.push(BACKSLASH);
     }
     let mut at = 0;
@@ -169,7 +171,8 @@ pub fn split_paths(list: &[u16]) -> Vec<Vec<u16>> {
     entries
 }
 
-/// The folder of the running program.
+/// The folder of the running program, with its last separator: without it, the root of a drive (`C:\`) would be the drive's
+/// current folder (`C:`).
 #[partial]
 #[unconfined]
 fn program_folder() -> Option<Vec<u16>> {
@@ -177,7 +180,7 @@ fn program_folder() -> Option<Vec<u16>> {
     let mut at = path.len();
     while at > 0 {
         if is_separator(path[at - 1]) {
-            return Some(copy_of(path.split_at(at - 1).0));
+            return Some(copy_of(path.split_at(at).0));
         }
         at -= 1;
     }

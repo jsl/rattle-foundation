@@ -189,7 +189,7 @@ fn main() {
     for folder in ["", " ", "a<b"] {
         println!("current_dir {folder:?}: {}", kind(&child().args(["--exit", "0"]).current_dir(folder).output()));
     }
-    for name in [".\\a<b", ".\\a\"b", "a<b"] {
+    for name in [".\\a<b", ".\\a\"b", "a<b", "\\\\?\\UNC\\a"] {
         println!("program {name:?}: {}", kind(&Command::new(name).output()));
     }
     let drive = work.to_str().unwrap()[..2].to_string();
@@ -199,6 +199,11 @@ fn main() {
     for (shown, name) in [("C:ondrive", "ondrive"), ("C:ondrive.exe", "ondrive.exe"), ("C:missing", "missing"), ("C:", "")] {
         let found = Command::new(format!("{drive}{name}")).args(["--echo", "drive"]).current_dir(work.join("elsewhere")).output();
         println!("{shown}: {}", match &found { Ok(o) => text(&o.stdout), Err(e) => format!("{:?}", e.kind()) });
+    }
+    // A folder of `PATH` that is only a drive is the current folder of that drive, and not its root.
+    for (shown, folder) in [("C:", ""), ("C:.", "."), ("C:\\", "\\")] {
+        let found = Command::new("ondrive").args(["--echo", "drive"]).env("PATH", format!("{drive}{folder}")).output();
+        println!("ondrive with {shown} in PATH: {}", match &found { Ok(o) => text(&o.stdout), Err(e) => format!("{:?}", e.kind()) });
     }
 
     // The three streams.

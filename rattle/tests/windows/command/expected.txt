@@ -39,10 +39,14 @@ current_dir "a<b": NotADirectory
 program ".\\a<b": InvalidFilename
 program ".\\a\"b": InvalidFilename
 program "a<b": NotFound
+program "\\\\?\\UNC\\a": InvalidFilename
 C:ondrive: [drive]<lf>
 C:ondrive.exe: [drive]<lf>
 C:missing: NotFound
 C:: PermissionDenied
+ondrive with C: in PATH: [drive]<lf>
+ondrive with C:. in PATH: [drive]<lf>
+ondrive with C:\ in PATH: NotFound
 null stdout: Some(0)
 stdin to stdout: through the pipe<crlf>second Some(0)
 [inherited]

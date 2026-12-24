@@ -6,7 +6,7 @@
 - a zero byte, a missing program, a directory, a file that is no program, a folder that is not there;
 - exit codes (0, 3, 255, 256, -1, 1000) of `cmd`, and those that a program gives to `process::exit` itself (all 32 bits), the environment (set, removed, cleared, Unicode) and the current folder;
 - a variable and a folder of `PATH` with a lone surrogate, which is not valid UTF-16: the child gets the variable as it is, and a program in the folder is found;
-- folders and programs with a name that Windows refuses, and a program name that begins with a drive (`C:tool`);
+- folders and programs with a name that Windows refuses, a program name that begins with a drive (`C:tool`), and a `PATH` that is only a drive (`C:`);
 - the three streams, and a megabyte on each of two pipes read without a deadlock;
 - `try_wait`, `kill` and `wait`;
 - `.bat` and `.cmd` files: Rust passes an argument on to them only if it can quote it, and refuses the others with `InvalidInput`;
@@ -25,6 +25,7 @@ It ends with `command: N of M lines as Rust prints them`, and the same for `list
 
 `lists/main.rs` gives random argument lists to a program (1000) and to a `.cmd` file (690, and 22 written by hand to make `cmd.exe` run
 something). They come from fixed seeds. For the program it prints only the lists that did not arrive as they were, for the script every
-list, and at the end how many commands an argument could run, which has to be 0. `lists/expected.txt` is from rustc 1.98.1 on
-Windows 11. The child is the same program, so a mistake in how `std` writes a command line that its own `std::env::args` undoes would
-not show here.
+list, and at the end how many commands an argument written by hand could run, which has to be 0. The random lists have
+no letters for such a command: for them, only the comparison with `lists/expected.txt` shows an argument that got out of its quotes.
+That file is from rustc 1.98.1 on Windows 11. The child is the same program, so a mistake in how `std` writes a command line that its
+own `std::env::args` undoes would not show here.

@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Random argument lists through `Command` on Windows. The program starts itself as the child, which prints each argument
-//! that it received; the lists are made of the letters that the C runtime or `cmd.exe` reads as syntax. Each is given to
-//! a program (1000 lists) and to a `.cmd` file that passes `%*` on (22 written by hand, 690 random). An argument that
-//! got out of its quotes there would run a command that writes a file `canary...`: the last lines count those files.
+//! that it received; the lists are made of the letters that the C runtime or `cmd.exe` reads as syntax. A program gets 1000
+//! random lists; a `.cmd` file that passes `%*` on gets 690 others and 22 arguments written by hand.
+//!
+//! Some of those by hand would, if they got out of their quotes, run a command that writes a file `canary...`: the last
+//! line counts those files. No random list can write one, since it has no letters for that: there, only the comparison
+//! with `expected.txt` shows an argument that got out.
 //!
 //! The lists come from fixed seeds, so Rust's own `std` prints the same lines.
 
@@ -71,7 +74,9 @@ fn main() {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
     let script = work.join("pass.cmd");
-    std::fs::write(&script, format!("@\"{me}\" --echo %*\r\n")).unwrap();
+    // (`cmd.exe` reads a script in the console's code page, so the script doesn't name this program by its path)
+    std::fs::copy(&me, work.join("child.exe")).unwrap();
+    std::fs::write(&script, "@\"%~dp0child.exe\" --echo %*\r\n").unwrap();
 
     // Four threads for each kind, each with its own seed, printed in order.
     let mut threads = Vec::new();
