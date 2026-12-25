@@ -749,7 +749,7 @@ fn emit_program(
                 interner.enqueue(rt_key(RT_THREAD_END));
                 interner.enqueue(rt_key(RT_LOCALS_KEY));
                 let buf = runtime::emit_export_trampoline(
-                    crossing, target, &mut types, is_linux, short_branches,
+                    crossing, key, target, &mut types, is_linux, short_branches,
                 )?;
                 code_items.push((key, buf));
                 continue;

@@ -3260,9 +3260,12 @@ fn entry_action_r_idx(act: EntryParamAction) -> usize {
 /// calling convention, invokes `target_key`, and marshals the return value back to C.
 ///
 /// The program calls it too, through a pointer. The stack's limit is then the caller's, as in any other call.
+///
+/// `own` is its own key.
 #[partial]
 pub fn emit_export_trampoline(
     crossing: &Crossing,
+    own: ItemKey,
     target_key: ItemKey,
     types: &mut Types<'_>,
     is_linux: bool,
@@ -3533,6 +3536,13 @@ pub fn emit_export_trampoline(
     }
 
     // 2. Initialize Rattle runtime registers (`BASE_REG`, `TLS_REG`, `LIMIT_REG`)
+    if !short_branches {
+        // A long call takes its target from `BASE_REG`, which `RT_ENTER` sets, and which still has a value of C's here.
+        let here = b.byte_len();
+        b.emit(adr(X16, 0));
+        b.load_item_offset(X17, own, here);
+        b.emit(sub_reg(BASE_REG, X16, X17));
+    }
     b.call_item(rt_key(RT_ENTER));
     let has_limit = b.new_label();
     b.cbz(X19, has_limit);
