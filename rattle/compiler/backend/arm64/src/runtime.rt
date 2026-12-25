@@ -712,6 +712,41 @@ fn copy_file_time(b: &mut CodeBuf, at: u32) {
     b.emit(str_uoff(Width::B64, X10, SP, at.wrapping_add(1)));
 }
 
+/// Copies Linux's two timevals from `src` to two timespecs in the 32 bytes at SP, the
+/// microseconds becoming nanoseconds. `src` must be none of X9, X10 and X11, which this clobbers.
+/// `refuse_wide_fraction` has already turned away a count of a million or more, so the
+/// thousandfold cannot reach the top of the register.
+/// Branches to `bad` if the number at `src`, `at` words in, is `limit` or more. Linux answers EINVAL
+/// for a second's fraction out of range; Darwin carries the excess into the seconds instead, so the
+/// call would move the time rather than refuse it. Measured on macOS 26.2: `utimensat` with a
+/// nanosecond count of two billion stores two seconds later, and `clock_settime` with a nanosecond
+/// count of a billion reaches `settimeofday` with a microsecond count of a million. The compare is
+/// unsigned, so a negative count, which Linux also refuses, is caught as a very large one. A null
+/// pointer means "now" and passes. It uses X9 and X10, and runs before any stack is taken, so `bad`
+/// has nothing to give back.
+fn refuse_wide_fraction(b: &mut CodeBuf, src: u32, at: u32, limit: u64, bad: usize) {
+    let fine = b.new_label();
+    b.cbz(src, fine);
+    b.load_imm(X9, limit);
+    b.emit(ldr_uoff(Width::B64, X10, src, at));
+    b.emit(cmp_reg(X10, X9));
+    b.b_cond(Cond::Hs, bad);
+    b.bind(fine);
+}
+
+fn copy_timeval_pair(b: &mut CodeBuf, src: u32) {
+    b.load_imm(X11, 1000);
+    let mut at: u32 = 0;
+    while at < 4 {
+        b.emit(ldr_uoff(Width::B64, X9, src, at));
+        b.emit(ldr_uoff(Width::B64, X10, src, at.wrapping_add(1)));
+        b.emit(mul(X10, X10, X11));
+        b.emit(str_uoff(Width::B64, X9, SP, at));
+        b.emit(str_uoff(Width::B64, X10, SP, at.wrapping_add(1)));
+        at = at.wrapping_add(2);
+    }
+}
+
 /// Translates Linux's sockaddr_in ([2, 0]), sockaddr_in6 ([10, 0]) and sockaddr_un ([1, 0]) to Darwin's
 /// ([16, 2], [28, 30] and [length, 1]) in a copy in the 128 bytes at SP, and points the register to it.
 /// It leaves an address in Darwin's form as it is.
@@ -1819,6 +1854,139 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             check_int_error(&mut b);
             b.emit(ldp_off(FP, LR, SP, 4));
             b.emit(add_imm(SP, SP, 48));
+            b.emit(RET);
+        }
+        CallKind::Settimeofday => {
+            // Darwin reads the microseconds from the low four bytes of Linux's eight, so the value
+            // passes as it is, but it never refuses a count of a million: the kernel normalises it
+            // into the seconds. Measured unprivileged: this port answered EPERM where Linux answers
+            // EINVAL. A null timeval is left to the call, which both systems accept.
+            let wide = b.new_label();
+            refuse_wide_fraction(&mut b, X0, 1, 1_000_000, wide);
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            b.call_import(IMP_SETTIMEOFDAY);
+            check_int_error(&mut b);
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+            b.bind(wide);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.emit(RET);
+        }
+        CallKind::DirectLong(slot) => {
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            b.call_import(slot);
+            check_posix_error(&mut b);
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+        }
+        CallKind::ClockSet => {
+            // Only REALTIME can be set, on either system, so the table of `clock_gettime` is read
+            // for 0 alone and every other number is refused. Reading it whole would be wrong, not
+            // merely coarse: it sends Linux's REALTIME_COARSE (5) to Darwin's REALTIME, which *is*
+            // settable, where Linux has no way to set clock 5 and answers EINVAL. Linux's alarm and
+            // TAI clocks (8 and 11) can be set by a privileged program and are refused here, as
+            // they are for `clock_gettime`.
+            // Libc reads the timespec before it looks at the privilege, and only for REALTIME, so a
+            // null one faults inside it where Linux answers EFAULT. Measured on macOS 26.2:
+            // `clock_settime(CLOCK_REALTIME, NULL)` ends the program with signal 11.
+            let fault = b.new_label();
+            let wide = b.new_label();
+            b.cbz(X1, fault);
+            // Libc divides the nanoseconds by a thousand without looking at them, so a count of a
+            // billion reaches `settimeofday` as a million microseconds, which the kernel carries
+            // into the seconds. Measured unprivileged: this port answered EPERM where Linux, which
+            // checks the range before the privilege, answers EINVAL.
+            refuse_wide_fraction(&mut b, X1, 1, 1_000_000_000, wide);
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            translate_number(&mut b, X0, Translated::Clock, 0, true);
+            b.call_import(IMP_CLOCK_SETTIME);
+            check_int_error(&mut b);
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+            b.bind(fault);
+            b.emit(movn(X0, 13, 0)); // -14 (-EFAULT)
+            b.emit(RET);
+            b.bind(wide);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.emit(RET);
+        }
+        CallKind::Gettimeofday => {
+            // Darwin's timeval is a time_t and a four-byte tv_usec followed by four bytes that
+            // libc's usual path does not write; Linux's tv_usec is the eight bytes at 8. Reading
+            // four back and writing eight widens the field and clears those four, whichever path
+            // libc took. Linux accepts a null tv, and gives the caller's buffer nothing on failure.
+            let done = b.new_label();
+            b.emit(sub_imm(SP, SP, 32));
+            b.emit(stp_off(FP, LR, SP, 2));
+            b.emit(str_uoff(Width::B64, X0, SP, 0)); // tv, which the call is about to overwrite
+            b.call_import(IMP_GETTIMEOFDAY);
+            check_int_error(&mut b);
+            b.cbnz(X0, done);
+            b.emit(ldr_uoff(Width::B64, X9, SP, 0));
+            b.cbz(X9, done);
+            b.emit(ldr_uoff(Width::B32, X10, X9, 2));
+            b.emit(str_uoff(Width::B64, X10, X9, 1));
+            b.bind(done);
+            b.emit(ldp_off(FP, LR, SP, 2));
+            b.emit(add_imm(SP, SP, 32));
+            b.emit(RET);
+        }
+        CallKind::Utimes => {
+            let wide = b.new_label();
+            refuse_wide_fraction(&mut b, X1, 1, 1_000_000, wide);
+            refuse_wide_fraction(&mut b, X1, 3, 1_000_000, wide);
+            // Darwin has `utimes`, but it reads its own narrower timeval, so the times would have
+            // to be narrowed into a second shape. They become timespecs instead and go through
+            // `utimensat`, the route `futimesat` has to take anyway, for one conversion rather
+            // than two. A null `times` means "now" to both calls.
+            let no_times = b.new_label();
+            b.emit(sub_imm(SP, SP, 48));
+            b.emit(stp_off(FP, LR, SP, 4));
+            b.emit(mov_reg(X12, X1)); // the times, kept clear of the argument registers
+            b.emit(mov_reg(X1, X0));  // the path, which `utimensat` takes second
+            b.emit(movn(X0, 1, 0));   // -2 = Darwin AT_FDCWD
+            b.emit(movz(X2, 0, 0));
+            b.emit(movz(X3, 0, 0)); // no flags: `utimes` follows the link
+            b.cbz(X12, no_times);
+            copy_timeval_pair(&mut b, X12);
+            b.emit(mov_sp(X2, SP));
+            b.bind(no_times);
+            b.call_import(IMP_UTIMENSAT);
+            check_int_error(&mut b);
+            b.emit(ldp_off(FP, LR, SP, 4));
+            b.emit(add_imm(SP, SP, 48));
+            b.emit(RET);
+            b.bind(wide);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.emit(RET);
+        }
+        CallKind::Futimesat => {
+            let wide = b.new_label();
+            refuse_wide_fraction(&mut b, X2, 1, 1_000_000, wide);
+            refuse_wide_fraction(&mut b, X2, 3, 1_000_000, wide);
+            // Darwin has no `futimesat` at all: libSystem exports no such symbol and the SDK
+            // declares none. The same route as `utimes`, with the descriptor renumbered.
+            let no_times = b.new_label();
+            b.emit(sub_imm(SP, SP, 48));
+            b.emit(stp_off(FP, LR, SP, 4));
+            b.emit(mov_reg(X12, X2));
+            b.emit(movz(X2, 0, 0));
+            b.emit(movz(X3, 0, 0));
+            fix_dirfd(&mut b, X0);
+            b.cbz(X12, no_times);
+            copy_timeval_pair(&mut b, X12);
+            b.emit(mov_sp(X2, SP));
+            b.bind(no_times);
+            b.call_import(IMP_UTIMENSAT);
+            check_int_error(&mut b);
+            b.emit(ldp_off(FP, LR, SP, 4));
+            b.emit(add_imm(SP, SP, 48));
+            b.emit(RET);
+            b.bind(wide);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.emit(RET);
         }
         CallKind::Vectored2(positioned, plain) => {
