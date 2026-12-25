@@ -62,7 +62,7 @@ use crate::buf::*;
 use crate::darwin::{DylibImport, LIBSYSTEM_IMPORTS, LIMIT_IMPORTS};
 use crate::data::{EncodedData, Interner};
 use crate::linux_runtime::linux_base_imports;
-use crate::macho::{LayoutOffsets, MOST_IMPORTS};
+use crate::macho::{LayoutOffsets, refuse_imports};
 use crate::runtime::rt_key;
 use base::ItemId;
 use codegen::Unit;
@@ -853,8 +853,8 @@ fn emit_program(
         }
     }
 
-    if !is_linux && imports.len() > MOST_IMPORTS {
-        return Err(format!("arm64: more than {MOST_IMPORTS} dynamic imports"));
+    if !is_linux {
+        refuse_imports(&imports)?;
     }
 
     // 5. Compute section-relative offsets

@@ -73,7 +73,29 @@ fn pad_to(out: &mut Vec<u8>, target: usize) {
 
 const IMPORTS_PER_PAGE: usize = 2048;
 /// The most imports that a program can have, two pages of them.
-pub const MOST_IMPORTS: usize = 4096;
+const MOST_IMPORTS: usize = 4096;
+
+/// Where the last name may begin that an import's word can lead to, which has 23 bits for it.
+const LAST_NAME: usize = (1 << 23) - 1;
+
+/// Refuses imports that the tables for dyld have no room for.
+#[partial]
+pub(crate) fn refuse_imports(imports: &[DylibImport]) -> Result<(), String> {
+    if imports.len() > MOST_IMPORTS {
+        return Err(format!("arm64: more than {MOST_IMPORTS} dynamic imports"));
+    }
+    // As `build_fixups` writes them, with a NUL before the first and after each.
+    let mut name: usize = 1;
+    for import in imports {
+        if name > LAST_NAME {
+            return Err(String::from(
+                "arm64: the names of the dynamic imports are too long: each has to begin in the first 8 MiB of them",
+            ));
+        }
+        name = name.saturating_add(import.symbol.len()).saturating_add(1);
+    }
+    Ok(())
+}
 
 fn import_bytes(import_count: usize) -> u64 {
     align_page((import_count as u64).wrapping_mul(8))

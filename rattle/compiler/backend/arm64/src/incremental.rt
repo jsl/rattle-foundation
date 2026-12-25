@@ -21,7 +21,7 @@ use crate::data::{self, EncodedData, Interner};
 use crate::emit;
 use crate::linux_elf;
 use crate::linux_runtime::{self, linux_base_imports};
-use crate::macho::{self, LayoutOffsets, MOST_IMPORTS};
+use crate::macho::{self, LayoutOffsets};
 use crate::runtime::{self, rt_key};
 use crate::{
     Arm64Cpu, Arm64Os, align_up, extract_crossing, has_adapter, has_pointer, is_all_zero, push_u64_le,
@@ -2061,8 +2061,8 @@ impl Arm64Incremental {
             }
         }
 
-        if !is_linux && imports.len() > MOST_IMPORTS {
-            return Err(format!("arm64: more than {MOST_IMPORTS} dynamic imports"));
+        if !is_linux {
+            macho::refuse_imports(&imports)?;
         }
 
         // 5. Compute section-relative offsets

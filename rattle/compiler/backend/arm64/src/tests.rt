@@ -28,7 +28,7 @@ use crate::runtime::{
     emit_limit, emit_limit_in_stack, emit_syscall, MOVED_BYTES,
 };
 use crate::incremental::{Arm64Incremental, encode_plain_stub, encode_runtime_buf};
-use crate::macho::{build_fixups, build_import_pages};
+use crate::macho::{build_fixups, build_import_pages, refuse_imports};
 use crate::{Arm64Os, called_by_runtime, emit_program, thread_end_callee};
 use base::{IdVec, ItemId, Name};
 use codegen::{Named, Unit};
@@ -1008,6 +1008,31 @@ fn dyld_finds_each_import_on_each_page() {
         assert!(names >= starts + 22 + 2 * pages);
         assert_eq!(number_at(&fixups, 12, 4) as usize, names + 4 * count);
         assert_eq!(number_at(&fixups, 16, 4) as usize, count);
+    }
+}
+
+/// The word of an import has 23 bits for where its name begins.
+#[test]
+fn an_import_whose_name_begins_too_far_is_refused() {
+    for (last, fits) in [((1 << 23) - 1, true), (1 << 23, false), ((1 << 23) + 1, false)] {
+        for count in [2, 3, 4096] {
+            let mut imports = Vec::new();
+            for _ in 1..count {
+                imports.push(DylibImport { symbol: String::from("_f"), ordinal: 1 });
+            }
+            // One long name makes the last begin at `last`. There is a NUL before the first and after each.
+            let long = last - 1 - 3 * (count - 2) - 1;
+            imports[0].symbol = String::from_utf8(vec![b'f'; long]).unwrap();
+            imports.push(DylibImport { symbol: String::from("_last"), ordinal: 2 });
+            assert_eq!(refuse_imports(&imports).is_ok(), fits);
+            if fits {
+                let fixups = build_fixups(&imports, 0x8000);
+                let word = number_at(&fixups, number_at(&fixups, 8, 4) as usize + 4 * (count - 1), 4) as usize;
+                let name = number_at(&fixups, 12, 4) as usize + (word >> 9);
+                assert_eq!((word & 0xff, word >> 9), (2, last));
+                assert_eq!(&fixups[name..name + 6], b"_last\0");
+            }
+        }
     }
 }
 
