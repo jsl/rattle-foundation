@@ -88,9 +88,9 @@ is none. So code can write to the memory below such a stack if less than 384 KiB
 another one starts to count anew. On ARM64 Linux this holds on every stack.
 
 A thread's first call from C looks its stack up, and notes it in two thread-specific values. The later ones read them, as
-they read where the thread's locals are. If the program got no key for one of these, each callback looks the stack up,
-and the destructors of thread locals on C's threads have only the first address, as before. libpthread doesn't promise
-that any of this is safe in a signal handler.
+they read where the thread's locals are. Both must be there: if the program got no key for one of these, or can't note a
+value, each callback looks the stack up, and the destructors of thread locals on C's threads have only the first
+address, as before. libpthread doesn't promise that any of this is safe in a signal handler.
 
 As measured on macOS 27.0.1, a callback writes no lower than it did before it looked at the thread's stack. No rule says
 so: it holds while libpthread's functions that find the stack use at most 64 bytes of it. The unit tests of the backend
