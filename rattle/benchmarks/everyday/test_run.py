@@ -133,6 +133,11 @@ class Files(unittest.TestCase):
             results[name] = {"right": read_as(name, right), "wrong": read_as(name, wrong)}
         self.assertIn("\n" + R.summary(results) + "\n```\n", text)
 
+    def test_the_second_spec_of_count_words_is_compared_with_the_first_as_it_is(self):
+        folder = HERE / "spec-checks/src"
+        self.assertEqual((folder / "CountWords/First.antt").read_bytes(), (R.FUNCTIONS / "count_words/specs.antt").read_bytes())
+        self.assertIn("\npub specs_agree : (text : List ℕ) → word_count text ≡ piece_count text\n", read(folder / "CountWords.antt"))
+
 
 STAND_IN = r"""
 import json, os, signal, sys
@@ -388,6 +393,13 @@ class Compiler(unittest.TestCase):
     def test_a_contract_that_does_not_compile_is_no_result(self):
         with self.assertRaisesRegex(R.Broken, "`sixty` is not in scope"):
             self.prove(lambda text: text.replace("result.1 < 60", "result.1 < sixty"))
+
+    def test_the_two_specs_of_count_words_agree_and_nothing_is_assumed(self):
+        command = [str(R.find_compiler(None) / "antt"), "report", "--no-cache", str(HERE / "spec-checks/src/CountWords.antt")]
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        said = json.loads(done.stdout)
+        self.assertEqual((said["verdict"], said["trust"]["assumed"], said["trust"]["on_trust"]), ("accepted", [], []))
 
 
 if __name__ == "__main__":

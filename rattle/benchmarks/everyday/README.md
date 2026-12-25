@@ -68,3 +68,13 @@ How `run.py` counts:
 - It ends with 2, and no numbers, if anything broke on the way: a contract that doesn't compile, a proof run that crashed, contradicts itself or says something that `run.py` doesn't know.
 
 CI tests this command on every pull request against a stand-in for the compiler (`test_run.py`). No CI job measures the ten functions with a real one: the numbers above are from one machine, by hand.
+
+## Checking a spec against a second one
+
+The first spec of `count_words` walks through the text with the same flag as the body, so a mistake in the idea of a word would be in both. [`spec-checks/src/CountWords.antt`](spec-checks/src/CountWords.antt) has a second spec without a flag: it splits the text at the four bytes that separate words and counts the pieces that aren't empty. `specs_agree` proves that both give the same number for every list of bytes. Which bytes separate words is the same choice in both.
+
+This is a project of its own, so that `run.py` never puts the lemma into the package that it measures. `CountWords/First.antt` is a copy of [the first spec](functions/count_words/specs.antt), and CI compares the two files. The proof is checked by hand, with an unpacked Linux package:
+
+```console
+$ ~/rattle-x86_64-linux/antt check --no-cache rattle/benchmarks/everyday/spec-checks/src
+```
