@@ -155,6 +155,7 @@ systems with Rust is mostly right here too. These are the places where one that 
 | It opens a folder as a file | `PermissionDenied` | `File::open` works, and reading gives `IsADirectory`. `remove_file` of a folder gives that too |
 | It names a file in a way that Windows refuses (`a?b`, or 300 letters) | `InvalidFilename` | `InvalidInput` |
 | It starts a program with a folder or a path that is no name for Windows (`current_dir("")`) | `InvalidFilename`, and `raw_os_error()` is `Some(123)` or `Some(161)` | `InvalidFilename`, and `raw_os_error()` is `None`: Linux has no number that means this |
+| It locks a file, and then reads or writes it at an offset with the same `File` | `seek_read` and `seek_write` work, and move the position. There is no `read_at` | The same. `read_at` and `write_at`, which leave the position where it is, are `WouldBlock` until it unlocks the file. After `lock_shared`, `read_at` works |
 | It writes to a file that is open for reading, or reads one that is open for writing | `PermissionDenied` | A kind with no name, and `InvalidInput` for `set_len` |
 | It renames a folder over a file | The file is replaced | `NotADirectory`, and the file stays |
 | It renames a file over an empty folder | `PermissionDenied` | `IsADirectory` |
@@ -165,7 +166,7 @@ systems with Rust is mostly right here too. These are the places where one that 
 | It prints a name that is not valid UTF-16 | `\u{d800}` with `{:?}`, and one U+FFFD with `display()` | `\xED\xA0\x80`, and three U+FFFD. Such a name opens its file, as with Rust |
 | It joins the two halves of a surrogate pair with `OsString::push` | One character | The halves stay two for `to_str()` and `==`. Windows gets the same pair |
 
-[`tests/windows/differences`](../tests/windows/differences/README.md) prints all of them but the last two and the ones on links, on `from_raw_os_error` and on starting a program,
+[`tests/windows/differences`](../tests/windows/differences/README.md) prints all of them but the last two and the ones on links, on locks, on `from_raw_os_error` and on starting a program,
 with the 170 lines or so of the same program that agree. It ran on Windows 11 on 24 December 2026, and was compared with rustc 1.98.1. It doesn't cover everything
 that `std` has.
 
