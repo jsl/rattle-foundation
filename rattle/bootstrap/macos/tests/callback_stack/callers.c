@@ -65,6 +65,37 @@ uint64_t is_right(uint64_t limit) {
   return limit < below + (8 << 10) || (is_inside && limit == end + room);
 }
 
+// They look at the first and the last byte of each struct, which the caller has copied to the stack.
+typedef struct { uint8_t bytes[300 << 10]; } Large;
+typedef struct { uint8_t bytes[64 << 10]; } Part;
+typedef struct { uint8_t bytes[4 << 20]; } Huge;
+#define ENDS(it) (it.bytes[0] + it.bytes[sizeof it.bytes - 1])
+
+uint64_t take_one(Large it) { return ENDS(it); }
+
+uint64_t take_part(Part it) { return ENDS(it); }
+
+uint64_t take_huge(Huge it) { return ENDS(it); }
+
+uint64_t take_eight(Part a, Part b, Part c, Part d, Part e, Part f, Part g, Part h) {
+  return ENDS(a) + ENDS(b) + ENDS(c) + ENDS(d) + ENDS(e) + ENDS(f) + ENDS(g) + ENDS(h);
+}
+
+// Ends the program with 43 if the copy, which the caller has made at `it`, begins below the stack limit in x28.
+__attribute__((used)) static uint64_t take_copy(const Large *it, uintptr_t limit) {
+  if ((uintptr_t)it < limit) _exit(43);
+  return ENDS((*it));
+}
+
+// C gets the address of a large struct, and the limit is still in x28 as it is entered.
+__attribute__((naked)) uint64_t take_above_limit(Large it) { __asm__("mov x1, x28\n b _take_copy"); }
+
+// The struct's address is on the stack here, after eight arguments in registers.
+uint64_t take_last(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h,
+                   Large it, uint64_t last) {
+  return a + b + c + d + e + f + g + h + ENDS(it) + last;
+}
+
 // A stack of `size` bytes has 1 MiB of the program's memory below it, and no guard between them. `look` ends the program
 // with 43 if code on the stack has changed that memory. It looks after the call, and `stopped` does if the call ends in a
 // signal: it is a signal handler with a stack of its own.

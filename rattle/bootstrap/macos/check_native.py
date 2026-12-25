@@ -481,8 +481,11 @@ def check_callback_stack(compiler, folder, args):
     binary = build_with_library(compiler, folder, args, 'callback_stack', '--image', callers)
     cases = [([], 42), (['border'], 42)]
     cases += [(['large', place], 42) for place in ('main', 'thread', 'default')]
-    # A callback has 384 KiB at most.
+    # A callback has 384 KiB at most, copies of arguments for C included.
     cases += [(['larger', place], OVERFLOWED) for place in ('main', 'thread')]
+    cases += [(['pass_part', place], 42) for place in ('main', 'thread', 'default')]
+    # Each copy for C needs its own check. Without it, one of these begins below the limit.
+    cases += [(['pass_again', place], OVERFLOWED) for place in ('main', 'thread')]
     cases += [(['small', place], 42) for place in ('deep', 'of_c')]
     cases += [(['large', place], OVERFLOWED) for place in ('deep', 'of_c')]
     cases += [([how, place], OVERFLOWED) for how in ('again', 'again_wide', 'endless')
@@ -491,7 +494,7 @@ def check_callback_stack(compiler, folder, args):
     # A stack of 1 MiB that C made, by itself or as a local array of the thread's stack. What fits has to run, and what
     # doesn't has to stop before it changes the memory below.
     for place in ('coroutine', 'carved', 'carved_on_thread'):
-        cases += [([what, place], 42) for what in ('small', 'large', 'nested')]
+        cases += [([what, place], 42) for what in ('small', 'large', 'nested', 'pass_part')]
         cases += [([what, place], OVERFLOWED) for what in ('larger', 'endless')]
     # A thread's end drops its locals on the same stack.
     cases += [(['local', 'default'], 42), (['local', 'of_c'], OVERFLOWED)]
@@ -506,6 +509,16 @@ def check_callback_stack(compiler, folder, args):
                          capture_output=True, timeout=30)
             if run.returncode != (42 if left else -signal.SIGTRAP):
                 raise SystemExit(f'callback_stack {args} {case}, {left} keys: exit={run.returncode}, {run.stderr!r}')
+    # Structs of 300 KiB, eight of 64 KiB, and 4 MiB by value, with less and less of the stack left, and one of 64 KiB on
+    # smaller and smaller threads of C's. The function that makes the call fits before the copies do, so some of these
+    # have room for only the function.
+    for which, place, sizes in [*((which, 'thread', range(1900, 200, -100)) for which in (0, 1, 2)),
+                                (3, 'main', range(20000, 2000, -1000)), (4, 'of_c', range(512, 48, -16))]:
+        codes = [sp.run([binary, str(which), place, str(left)], cwd=folder, env=environment, capture_output=True,
+                        timeout=30).returncode for left in sizes]
+        fitting = codes.count(42)
+        if codes != [42] * fitting + [OVERFLOWED] * (len(codes) - fitting) or fitting in (0, len(codes)):
+            raise SystemExit(f'callback_stack {args} {which} {place}: exit codes {codes}')
     # What a callback itself needs, in a program without thread locals. Each program with the real `std` has some, so
     # this one has that of `smoke`, and `border` above is with them.
     binary = folder / 'no_locals'

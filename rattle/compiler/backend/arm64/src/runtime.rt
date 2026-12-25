@@ -2303,10 +2303,11 @@ enum CArgAction {
     CopyPtrToStack { off: u64, copy_off: u64, r_idx: usize, size: u64 },
 }
 
+/// Stops short of 2^64 instead of wrapping: a type can have 2^63 - 1 bytes, so two arguments can pass it.
 fn align_up_u64(v: u64, align: u64) -> u64 {
     let a = align.max(1);
     let mask = a.wrapping_sub(1);
-    v.wrapping_add(mask) & !mask
+    v.saturating_add(mask) & !mask
 }
 
 fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Option<bool> {
@@ -2534,6 +2535,13 @@ fn emit_load_word_src(b: &mut CodeBuf, src: WordSrc, dst: u32) {
             emit_load_nbytes(b, dst, X9, offset, size);
         }
     }
+}
+
+/// All that the adapter of a C function takes of the stack: FP and LR, 64 bytes of its own, the arguments that C reads
+/// there, and the copies of large ones. None from `MAX_FRAME` on.
+pub(crate) fn foreign_adapter_frame(c_stack_frame: u64, copy_frame: u64) -> Option<u64> {
+    let whole = 80u64.saturating_add(c_stack_frame).saturating_add(copy_frame);
+    if whole < MAX_FRAME { Some(whole) } else { None }
 }
 
 /// Emit an ARM64 AAPCS64 adapter bridging Rattle's internal ABI to an `extern "C"` / `extern "Rust"`
@@ -2782,7 +2790,7 @@ pub fn emit_foreign_adapter(
             let copy_align = nat_align.max(16);
             copy_area_off = align_up_u64(copy_area_off, copy_align);
             let this_copy = copy_area_off;
-            copy_area_off = copy_area_off.wrapping_add(align_up_u64(sz, 16));
+            copy_area_off = copy_area_off.saturating_add(align_up_u64(sz, 16));
             if ngrn < 8 {
                 actions.push(CArgAction::CopyPtrToReg {
                     dst_x: ngrn,
@@ -2824,17 +2832,20 @@ pub fn emit_foreign_adapter(
 
     let c_stack_frame = align_up_u64(nsaa, 16);
     let copy_frame = align_up_u64(copy_area_off, 16);
-    let total_frame = 64u64.wrapping_add(c_stack_frame).wrapping_add(copy_frame);
 
     let mut b = CodeBuf::new();
+    let Some(whole_frame) = foreign_adapter_frame(c_stack_frame, copy_frame) else {
+        // No stack has room for this, so there is nothing to copy either.
+        b.jump_item(rt_key(RT_OVERFLOW));
+        b.resolve_labels();
+        return Ok(b);
+    };
+    // The copies of large arguments need stack as a function's frame does, and what is below the limit is for C.
+    b.check_stack(whole_frame);
     // Prologue: save FP/LR, spill X8 (RES_REG) at [FP-8], incoming X0..X5 at [FP-16..-56]
     b.emit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
-    if calls_pointer {
-        // Safe code gets here, and the copies of large arguments need stack as a function's frame does.
-        b.check_stack(total_frame);
-    }
-    b.sub_const(SP, SP, total_frame);
+    b.sub_const(SP, SP, whole_frame.wrapping_sub(16));
     b.store_at(Width::B64, RES_REG, FP, -8);
     b.store_at(Width::B64, X0, FP, -16);
     b.store_at(Width::B64, X1, FP, -24);

@@ -16,7 +16,7 @@ use crate::arm64::{
 };
 use crate::buf::{
     CodeBuf, FixupKind, IMPORT_POINTER, ItemKey, KIND_FOREIGN_ADAPTER, KIND_FUNCTION, KIND_RUNTIME, KIND_STATIC,
-    MARKER_IMPORTS_START, RT_ENTER, RT_LOCALS_KEY, RT_THREAD_END,
+    MARKER_IMPORTS_START, MAX_FRAME, RT_ENTER, RT_LOCALS_KEY, RT_OVERFLOW, RT_PANIC, RT_THREAD_END,
 };
 use crate::darwin::{
     darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_EXIT, IMP_EXIT_AT_ONCE, IMP_PTHREAD_GETSPECIFIC,
@@ -25,7 +25,7 @@ use crate::darwin::{
 use crate::linux_runtime::emit_spawn_dynamic;
 use crate::runtime::{
     emit_create_locals_key, emit_export_trampoline, emit_foreign_adapter, emit_forget_locals, emit_import_pointer,
-    emit_limit, emit_limit_in_stack, emit_syscall, MOVED_BYTES,
+    emit_limit, emit_limit_in_stack, emit_syscall, foreign_adapter_frame, MOVED_BYTES,
 };
 use crate::incremental::{Arm64Incremental, encode_plain_stub, encode_runtime_buf};
 use crate::macho::{build_fixups, build_import_pages, refuse_imports};
@@ -41,6 +41,9 @@ use mir::{
 };
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 #[test]
 fn the_three_bit_operations_are_refused() {
@@ -494,11 +497,15 @@ const DOUBLE: Ty = Ty::Float(Format::Binary64);
 
 /// An import of `f`. `marks` has a byte for each parameter, which is 2 for one that C reads with `va_arg`.
 fn import(parameters: &[Ty], marks: &[u8]) -> Option<Crossing> {
+    import_with(&[], parameters, marks)
+}
+
+fn import_with(terms: &[Term<'_>], parameters: &[Ty], marks: &[u8]) -> Option<Crossing> {
     let body = BodyBuf::new();
     let header = PackedFunction::new(&Function {
         generics: Generics {
             parameter_count: 0,
-            terms: List::empty(),
+            terms: List::new(terms),
         },
         parameters: List::new(parameters),
         result: INT,
@@ -618,17 +625,135 @@ fn run(words: &[u32], x: &mut [u64; 32]) -> usize {
     pc
 }
 
-/// Whether the function goes on past its stack check. If not, it goes to `RT_OVERFLOW`.
-fn enters(code: &CodeBuf, sp: u64, limit: u64) -> bool {
+/// Whether the code jumps to `RT_OVERFLOW` here, where it adds to `BASE_REG`.
+fn overflows(code: &CodeBuf, at: usize) -> bool {
+    code.words[at..].starts_with(&[add_reg(X16, BASE_REG, X16), br(X16)])
+        && loaded(code, at, X16) == Some((routine(RT_OVERFLOW), 0))
+}
+
+/// Whether the function goes on past its stack check. If not, it goes to `RT_OVERFLOW`, and nothing if to neither.
+fn checked(code: &CodeBuf, sp: u64, limit: u64) -> Option<bool> {
     let mut x = [0; 32];
     x[SP as usize] = sp;
     x[LIMIT_REG as usize] = limit;
     let at = run(&code.words, &mut x);
     if code.words[at] == stp_pre(FP, LR, SP, -2) {
-        return true;
+        return Some(true);
     }
-    assert_eq!(code.words[at], add_reg(X16, BASE_REG, X16));
-    false
+    if overflows(code, at) { Some(false) } else { None }
+}
+
+fn enters(code: &CodeBuf, sp: u64, limit: u64) -> bool {
+    checked(code, sp, limit).unwrap()
+}
+
+/// A check that ends elsewhere, or that only calls `RT_OVERFLOW`, is none.
+#[test]
+fn a_stack_check_has_to_jump_to_the_right_routine() {
+    let mut code = adapter_of_arrays(4080, 1, false);
+    assert_eq!(checked(&code, 4096, 0), Some(false));
+    let at = code.fixups[0].word_idx + 2;
+    assert!(overflows(&code, at));
+    code.fixups[0].target = routine(RT_PANIC);
+    assert_eq!(checked(&code, 4096, 0), None);
+    code.fixups[0].target = routine(RT_OVERFLOW);
+    code.words[at + 1] = blr(X16);
+    assert_eq!(checked(&code, 4096, 0), None);
+    // Where there is room, that code isn't reached.
+    assert_eq!(checked(&code, 1 << 20, 0), Some(true));
+}
+
+/// The adapter of a C function that takes `count` arrays of `size` bytes by value.
+fn adapter_of_arrays(size: u64, count: usize, is_linux: bool) -> CodeBuf {
+    let terms = [Term::FixedArray(Ty::Int(IntTy::U8), size)];
+    let mut parameters = Vec::new();
+    for _ in 0..count {
+        parameters.push(Ty::Term(0));
+    }
+    let crossing = import_with(&terms, &parameters, &vec![0; count]).unwrap();
+    let items = ItemMap::new(CompilationConfig::default());
+    emit_foreign_adapter(&crossing, &mut Types::new(&items), 0, is_linux).unwrap()
+}
+
+/// The adapter keeps 64 bytes and the copies below the two registers that it saves first.
+#[test]
+fn the_copies_of_arguments_for_c_may_end_at_the_limit_and_no_lower() {
+    for is_linux in [false, true] {
+        for (size, count) in [(17, 1), (4080, 1), (2000, 3), (65536, 8), (64, 11), (1 << 20, 1), (100_000, 10)] {
+            let code = adapter_of_arrays(size, count, is_linux);
+            // From the ninth on, the addresses of the copies are on the stack.
+            let addresses = (count as u64).saturating_sub(8) * 8;
+            let frame = 64 + size.div_ceil(16) * 16 * count as u64 + addresses.div_ceil(16) * 16;
+            for limit in [0, 0x1_6d00_0000] {
+                let least = limit + frame + 16;
+                assert!(enters(&code, least, limit));
+                assert!(!enters(&code, least - 16, limit));
+            }
+        }
+    }
+}
+
+/// So does an adapter with nothing to copy.
+#[test]
+fn each_call_of_c_checks_the_stack() {
+    for role in [IMPORT, CALL_OF_POINTER] {
+        let code = adapter_of(role, &[WORD]).unwrap();
+        for limit in [0, 0x1_6d00_0000] {
+            assert!(enters(&code, limit + 80, limit));
+            assert!(!enters(&code, limit + 64, limit));
+        }
+    }
+}
+
+/// Fails if `work` takes more than ten seconds.
+fn in_time(work: fn()) {
+    static IS_DONE: AtomicBool = AtomicBool::new(false);
+    thread::spawn_detached(move || {
+        work();
+        IS_DONE.store(true, Ordering::SeqCst);
+    });
+    for _ in 0..1000 {
+        if IS_DONE.load(Ordering::SeqCst) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("it takes too long");
+}
+
+/// Two of the largest types add up to nearly 2^64 bytes, and three to more. Code that copied them would never end.
+#[test]
+fn copies_that_no_stack_has_room_for_do_not_fit() {
+    in_time(refuse_large_copies);
+}
+
+fn refuse_large_copies() {
+    for is_linux in [false, true] {
+        // The first of these fills 2^62 bytes together with the adapter's own 80.
+        for size in [(1 << 62) - 80, (1 << 62) - 64, 1 << 62, MAX_TYPE_BYTES] {
+            for count in [1, 2, 3, 9] {
+                assert!(!enters(&adapter_of_arrays(size, count, is_linux), (1 << 52) - 16, 0));
+            }
+        }
+        // Each of these is small enough by itself.
+        assert!(!enters(&adapter_of_arrays(1 << 61, 2, is_linux), (1 << 52) - 16, 0));
+    }
+}
+
+/// The largest frame that isn't refused has 16 bytes less than `MAX_FRAME`, all of it counted. An adapter with such
+/// copies has too much code for a test.
+#[test]
+fn an_adapters_whole_frame_is_below_the_largest() {
+    let most = MAX_FRAME - 16;
+    assert_eq!(foreign_adapter_frame(0, 0), Some(80));
+    assert_eq!(foreign_adapter_frame(0, most - 80), Some(most));
+    assert_eq!(foreign_adapter_frame(16, most - 96), Some(most));
+    for (addresses, copies) in [
+        (0, most - 64), (0, most - 48), (16, most - 80), (most, 0), (0, MAX_FRAME), (0, u64::MAX - 15),
+        (u64::MAX - 15, u64::MAX - 15),
+    ] {
+        assert_eq!(foreign_adapter_frame(addresses, copies), None);
+    }
 }
 
 /// `LIMIT_REG` in a callback with these values of FP and SP, on a thread whose stack has `size` bytes from `end`.
@@ -1329,7 +1454,9 @@ fn a_frame_has_room_for_the_locals_of_openings() {
 fn homes_of_more_than_64_bits_together_get_no_frame() {
     for count in 1..6 {
         for optimizes in [false, true] {
-            assert_eq!(with_arrays(MAX_TYPE_BYTES, count, false, optimizes).frame, 0);
+            let code = with_arrays(MAX_TYPE_BYTES, count, false, optimizes);
+            assert_eq!(code.frame, 0);
+            assert!(code.words.len() == 4 && overflows(&code, 2));
         }
     }
 }
