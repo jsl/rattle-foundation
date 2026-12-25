@@ -17,7 +17,8 @@
 //!   appear in an addr-spec (RFC 2047 section 5). A quoted display name is
 //!   encoded without its quotes and escapes, which are not part of the name;
 //! - An address value is one address: a comma, or an open quote, comment or
-//!   group, which would add or swallow a recipient, is refused;
+//!   group, which would add or swallow a recipient, is refused. A name outside
+//!   ASCII may have a comma, which goes into its encoded-word, but no address;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
 //!   a line that cannot fit is refused with `Error::LineTooLong`. A header
 //!   with an encoded-word is folded to lines of 76 characters (RFC 2047
@@ -106,8 +107,8 @@ pub enum Error {
     /// does not send SMTPUTF8, so the address cannot be written.
     NonAsciiAddrSpec(&'static str),
     /// The value isn't one address: outside quotes and comments it has a
-    /// comma, a semicolon or a colon, or one of these or a bracket is left
-    /// open. A group of nobody, `undisclosed-recipients:;`, is taken.
+    /// comma, a semicolon or a colon, or a second address, or one of these or
+    /// a bracket is left open. A group of nobody, `undisclosed-recipients:;`, is taken.
     /// With other recipients around it a reader would see one more, or one
     /// less, than the message is sent to. A name with a comma needs quotes:
     /// `"Doe, Jane" <jane@example.com>`.
@@ -366,6 +367,8 @@ fn encode_phrase(header: &'static str, value: &str) -> Result<String, Error> {
                 // Only a space that `trim` took off was outside ASCII. The name is
                 // written as it is, and there its quotes are syntax.
                 Ok(format!("{phrase} {}", &value[i..]))
+            } else if holds_an_address(phrase) {
+                Err(Error::NotOneAddress(header))
             } else {
                 Ok(format!("{} {}", encoded_word(&unquoted(phrase)), &value[i..]))
             }
@@ -406,10 +409,38 @@ fn unquoted(phrase: &str) -> String {
     out
 }
 
+/// Whether the display name `phrase` has another address in it, outside quotes
+/// and comments: one in brackets, or one beside a comma or a semicolon. In an
+/// encoded-word it would pass for a part of the name, and that recipient would
+/// be missing from the header.
+fn holds_an_address(phrase: &str) -> bool {
+    let (mut quoted, mut comments) = (false, 0usize);
+    let (mut at, mut separator) = (false, false);
+    let mut chars = phrase.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quoted || comments > 0 => {
+                chars.next();
+            }
+            '"' if comments == 0 => quoted = !quoted,
+            _ if quoted => {}
+            '(' => comments += 1,
+            ')' => comments = comments.saturating_sub(1),
+            _ if comments > 0 => {}
+            '<' => return true,
+            '@' => at = true,
+            ',' | ';' => separator = true,
+            _ => {}
+        }
+    }
+    at && separator
+}
+
 /// Whether `value`, as it is written, stays one entry of a list of addresses
 /// (RFC 5322 section 3.4).
 fn is_one_address(value: &str) -> bool {
     let (mut quoted, mut literal, mut angle, mut comments) = (false, false, false, 0usize);
+    let mut had_angle = false;
     let mut chars = value.strip_suffix(":;").unwrap_or(value).chars();
     while let Some(c) = chars.next() {
         match c {
@@ -427,7 +458,9 @@ fn is_one_address(value: &str) -> bool {
             '[' => literal = true,
             ']' => literal = false,
             ':' if literal => {}
-            '<' => angle = true,
+            // One address has one pair of brackets.
+            '<' if had_angle => return false,
+            '<' => (angle, had_angle) = (true, true),
             '>' => angle = false,
             ',' | ';' | ':' => return false,
             _ => {}
