@@ -219,8 +219,10 @@ sat in a shard of 102 proofs that took 134 minutes.
 `PASSED in 0.0s` because the proof is checked in the build, and the build prints no time per target. So every weight in
 `bazel_timings.json` comes from the time of whole shards, and it falls when a shard holds more targets (the closures are shared
 inside a shard): a proof costs 120 seconds in a shard of 19, 56 to 114 in a shard of 77 to 102; a test 8 to 12 seconds in a shard of
-156, 4.3 to 7 in a shard of about 450 (the by-hand run 51258369794 of this change, 10 shards: 32, 36, 40, 41, 42, 47, 51, 52 and 54 minutes for the nine that finished; the tenth was cancelled after more than 55; the red one failed only on `//compiler/cli/tests/recursion:rattle_test`, a known red of `main`) and 5 to 6.6 in a shard of 552. The defaults (100 seconds a proof, 7 a test) are scaled to the shard sizes that a pull request
-cuts and are not a measurement of one target; `packages` stays empty because no per-target time exists yet. A profile of another run, on a larger machine
+156, 4.3 to 7 in a shard of about 450 (the by-hand run 51258369794 of this change, 10 shards: 32, 36, 40, 41, 42, 47, 51, 52 and 54 minutes for the nine that finished; the tenth was cancelled after more than 55; the red one failed only on `//compiler/cli/tests/recursion:rattle_test`, a known red of `main`) and 5 to 6.6 in a shard of 552. The defaults (100 seconds a proof, 4 a test) are scaled to the shard sizes that a pull request
+cuts and are not a measurement of one target; `packages` stays empty. `targets` has the 49 slowest tests with times of their own,
+from the machine that builds the releases, so that they go to different shards: four of them met in one shard of pull request 424,
+which then ran into its limit of 120 minutes. A profile of another run, on a larger machine
 shared with other work, gives the own time of each theorem check (the longest: 651, 603, 368 and 334 seconds), but five theorems were
 red there, so it has no verdict test, and its seconds are inflated by the sharing: it was not used for weights.
 

@@ -76,42 +76,68 @@ if sys.version_info < (3, 11):
 
 import argparse
 import base64
-import bisect
 import copy as copy_module
-import difflib
 import errno
-import fnmatch
 import hashlib
-import http.client
 import io
 import json
-import lzma
 import math
 import os
-import platform as _platform
 import posixpath
-import random
 import re
 import shutil
 import stat
 import struct
 import subprocess
 import sys
-import tarfile
-import tempfile
 import textwrap
 import time
 import types
-import tomllib
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
 import zlib
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlsplit
+
+
+class _Later:
+    """A module that most commands do without: it is imported when something of it is first asked for. Together these
+    took half of the time in which a command starts. What is set on this is set on the module, for the tests."""
+
+    def __init__(self, name):
+        object.__setattr__(self, "_name", name)
+
+    def _module(self):
+        return __import__(object.__getattribute__(self, "_name"), fromlist=["_"])
+
+    def __getattr__(self, name):
+        module = self._module()
+        try:
+            return getattr(module, name)
+        except AttributeError:  # `urllib.request`: a module of a package, which nobody has imported yet
+            try:
+                return __import__("%s.%s" % (module.__name__, name), fromlist=["_"])
+            except ModuleNotFoundError:
+                pass
+            raise
+
+    def __setattr__(self, name, value):
+        setattr(self._module(), name, value)
+
+    def __delattr__(self, name):
+        delattr(self._module(), name)
+
+
+bisect, difflib, fnmatch, lzma, random = (_Later(name) for name in ("bisect", "difflib", "fnmatch", "lzma", "random"))
+tarfile, tempfile, tomllib, zipfile = (_Later(name) for name in ("tarfile", "tempfile", "tomllib", "zipfile"))
+_platform, http, urllib = _Later("platform"), _Later("http"), _Later("urllib")
+
+
+def ThreadPoolExecutor(*args, **kwargs):
+    from concurrent.futures import ThreadPoolExecutor as pool
+    return pool(*args, **kwargs)
+
+
+def urlsplit(url):
+    return urllib.parse.urlsplit(url)
 
 VERSION = "0.1.0"
 MANIFEST = "Rattle.json"
@@ -398,6 +424,9 @@ def _ignored_by_git(folder):
                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_ALLOW_PROTOCOL": "none"})
     except (OSError, subprocess.TimeoutExpired):
         return set()
+    if done.returncode != 0 and b"dubious ownership" in done.stderr:  # not the same as no repository: say it
+        print("cargo rattle: note: Git does not trust the owner of this folder, so it cannot say which files of this "
+              "archive it ignores: look for a file that does not belong in the package before you share it", file=sys.stderr)
     return set(os.fsdecode(done.stdout).split("\0")) - {""} if done.returncode == 0 else set()
 
 
@@ -2659,13 +2688,25 @@ def read_archive(data):
 
 # --- Reading the index, and the network.
 
-class _Redirects(urllib.request.HTTPRedirectHandler):
-    max_redirections = 3
+def _redirects():
+    """The class `_Redirects`. It is made when it is first wanted, since it needs all of `urllib.request`."""
+    if "_Redirects" not in globals():
+        class _Redirects(urllib.request.HTTPRedirectHandler):
+            max_redirections = 3
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.startswith("https://"):
-            raise Refusal("dl-scheme", "a redirect leaves https")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if not newurl.startswith("https://"):
+                    raise Refusal("dl-scheme", "a redirect leaves https")
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        globals()["_Redirects"] = _Redirects
+    return globals()["_Redirects"]
+
+
+def __getattr__(name):  # for who loads this file as a module
+    if name == "_Redirects":
+        return _redirects()
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 
 _offline = False
@@ -2681,7 +2722,7 @@ def _ask(request, url):
 
     def ask():
         try:
-            got.append((urllib.request.build_opener(_Redirects).open(request, timeout=60), None))
+            got.append((urllib.request.build_opener(_redirects()).open(request, timeout=60), None))
         except BaseException as error:  # raised again below, in the thread that asked
             got.append((None, error))
     asking = threading.Thread(target=ask, daemon=True)
@@ -5709,7 +5750,7 @@ INSTALL_PAGE = "https://rattle-foundation.github.io/install/"
 LINUX_PACKAGE = "rattle-x86_64-linux.tar.xz"
 WINDOWS_PACKAGE = "rattle-x86_64-windows.zip"
 NOT_PROVED = "note: nothing was proved, so the program comes with no guarantee."
-NOT_CHECKED = "note: nothing was proved: this read the code and checked its types, not its contracts."
+NOT_CHECKED = "note: nothing was proved: this read the code and checked its types, not its contracts"
 # A package from `new` is plain Rattle. A build with no proof checks each index, sum, division and shift as the
 # program runs, as Rust's debug build does, and a proved build has none of those checks. A newcomer is told once
 # per build, in the one place they read.
@@ -5726,6 +5767,9 @@ _MOST_DIALECT_FILES = 400
 _MOST_DIALECT_BYTES = 1 << 20
 # The compiler prints its own note about this on every build; ours says it once, so that one goes.
 _COMPILER_NOTE = re.compile(r"^note: this build checks no proof\b")
+# What `rattle lint` says of a warning, and of one that a `#[deny(..)]` makes an error: its name is at the end.
+_LINT = re.compile(r"^(warning|error): .* \[([a-z_]+)\]$", re.M)
+_LINTS_MOST = 8 << 20  # the most bytes of one crate's warnings that are read back
 _STD_NEEDED = ("core", "alloc", "std")  # the standard library crates that a library crate sees
 _STD_PROGRAM = ("core", "std")  # and a program
 _PROGRAM_SUFFIX = "_main"  # the program of a package that has src/main and src/lib
@@ -7256,6 +7300,48 @@ class Build:
             self.remember(name, key, wanted)
         return True
 
+    def lint(self, order):
+        """Show the warnings of `rattle lint` for each crate of `order` that is in a folder of yours, and not for a
+        package that was downloaded. The step reads only the crate's text, so it comes after the steps that find
+        errors. What it said is kept: a crate that did not change shows its warnings again, as in Cargo.
+        False when a `#[deny(..)]` or `--warnings deny` makes a warning an error."""
+        wanted = getattr(self.args, "warnings", "warn")
+        if wanted == "allow":
+            return True
+        ok, found = True, 0
+        for name in order:
+            crate = self.project.crates[name]
+            if crate.package.source != "path":
+                continue
+            file = self.out / (name + ".lints")
+            key = self.key([name], ["lint"])
+            kept = read_regular(file, _LINTS_MOST) if self.is_fresh(file.name, key, [file]) else None
+            denied = False
+            if kept is not None:
+                said = kept.decode("utf-8", "replace")
+            else:
+                status, _, said = self.run(
+                    [str(self.compiler.exe), "lint", "--crate-name", name] + self.target_flags()
+                    + self.project.feature_flags([name]) + ["--output", self.path(file), self.path(crate.root)])
+                denied = any(m.group(1) == "error" for m in _LINT.finditer(said))
+                if status == 0:
+                    self.remember(file.name, key, [file])
+                elif not denied:  # an older compiler, or a file that it cannot read: the crate itself checks
+                    print("note: `rattle lint` could not run on `%s`, so none of its warnings are shown: %s"
+                          % (name, (said.strip().splitlines() or ["it said nothing"])[0]), file=sys.stderr)
+                    continue
+            found += sum(m.group(1) == "warning" for m in _LINT.finditer(said))
+            if denied or wanted == "deny" or not self.quiet:
+                self.show_output("", said)
+            if denied:
+                self.fail(crate)
+                ok = False
+        if wanted == "deny" and found:
+            print("error: %s, and `--warnings deny` makes a warning an error"
+                  % ("there is a warning" if found == 1 else "there are %d warnings" % found), file=sys.stderr)
+            ok = False
+        return ok
+
     def announce(self, names):
         """`Compiling` for each package that has a crate in `names`, once."""
         for package in self.project.packages:
@@ -8291,7 +8377,7 @@ def run_build(args, mode):
     try:
         if mode == "check":
             order = crate_order(job.project, wanted)
-            ok = job.steps(order, "bodies")
+            ok = job.steps(order, "bodies") and job.lint(order)
             programs = []
         else:
             ok, programs = True, []
@@ -9299,6 +9385,8 @@ class Prove:
                               "or memory, and it is no refusal of your code. Report it with the crate that "
                               "does it" % (what, exit_text(status)), _EXIT_CRASHED)
             self.hint(text)
+            if not self.older_compiler:
+                self.unfold_suggestions(argv, cwd, what, text)
             self.step_failed = True
             raise Refused("the %s failed" % what)
         if any(_COMPILER_NOTE.match(ln) for t in text for ln in t.splitlines()):
@@ -9388,6 +9476,101 @@ class Prove:
             print("help: define `%s` in specs/Lib.antt (make the folder specs/ if it is not there), as `above` "
                   "is defined in the section \"A loop and its invariant\" of rattle/docs/FIRST-PROOF.md" % name,
                   file=sys.stderr)
+
+    def unfold_suggestions(self, argv, cwd, what, text):
+        """Try `unfolding` each of the top 3 `unfoldable pub` spec functions of the crate with `grind`
+        on each open goal of a failed `theorem` step, in a private scratch folder under `target/prove/`,
+        stopping once the total time budget (`--unfold-seconds`, default 20s) is spent. Never touches
+        any file of the project, never writes to the step's outputs or cache, and never turns a refusal
+        into a proof. Emits each closing suggestion immediately (on stderr, or as an `unfold-suggestion`
+        JSON line referencing the goal's `id` under `--message-format json`)."""
+        if not argv or str(argv[0]) != "theorem" or self.current_crate not in self.items:
+            return {}
+        if getattr(self.args, "no_unfold", False):
+            return {}
+        budget = getattr(self.args, "unfold_seconds", _UNFOLD_SECONDS)
+        if budget is None:
+            budget = _UNFOLD_SECONDS
+        if budget <= 0:
+            return {}
+        if _UNKNOWN_OPTION.search("\n".join(text)):
+            return {}
+        open_goals = _unfold_open_goals(text)
+        if not open_goals:
+            return {}
+        item = self.items[self.current_crate]
+        crate, pc = item["crate"], item["pc"]
+        spec_files, _, _ = self.groups(crate)
+        specs = _unfold_specs(crate.name, crate.folder, spec_files)
+        if not specs:
+            return {}
+        lib_path = crate.folder / "proofs" / "Lib.antt"
+        accumulated_lib = ""
+        if lib_path.is_file() and not lib_path.is_symlink():
+            data = read_regular(lib_path, _PROVE_CRATE_BYTES)
+            if data is not None:
+                accumulated_lib = data.decode("utf-8", "replace")
+        targets = open_goals[:_UNFOLD_GOALS_MOST]
+        unreached = len(open_goals) - len(targets)
+        self.say("Trying", "unfolding specs for %d open goal%s (up to %gs; --no-unfold to skip)"
+                 % (len(targets), "" if len(targets) == 1 else "s", budget))
+        started = time.monotonic()
+        probe_dir = guard(self.project, pc.folder / "_unfold")
+        suggestions = {}
+        timed_out_goals = 0
+        try:
+            probe_dir.mkdir(parents=True, exist_ok=True)
+            probe_lib = probe_dir / "Lib.antt"
+            probe_out = probe_dir / "probe.theorem"
+            for idx, (function, goal, needs_module) in enumerate(targets):
+                if idx > 0 and time.monotonic() - started >= budget:
+                    timed_out_goals = len(targets) - idx
+                    break
+                candidates = _unfold_rank(specs, goal["text"], goal["facts"], limit=_UNFOLD_TRY)
+                if not candidates:
+                    continue
+                answer = "%s-%s" % (function, goal["name"])
+                needs = needs_module or ("Rattle.%s.crate.needs" % crate.name)
+                for cand_idx, spec in enumerate(candidates):
+                    if (idx > 0 or cand_idx > 0) and time.monotonic() - started >= budget:
+                        timed_out_goals = len(targets) - idx
+                        break
+                    probe_text, paste_text = _unfold_snippet(accumulated_lib, answer, needs, spec)
+                    if probe_text is None:
+                        break
+                    probe_lib.write_text(probe_text, encoding="utf-8")
+                    probe_argv = _unfold_probe_argv(argv, self.path(probe_lib), probe_out)
+                    command = [str(self.compiler.exe)] + probe_argv
+                    status, out_text, err_text = _prove_exec(
+                        command, cwd, self.env(), "unfolding suggestion for %s" % what)
+                    if _unfold_closed(status, out_text, err_text, function, goal["name"]):
+                        entry = {"spec": spec["name"], "module": spec["module"], "text": paste_text}
+                        suggestions[(function, goal["name"])] = entry
+                        accumulated_lib = probe_text
+                        if self.json is not None:
+                            self.json.unfold_suggestion_line(function, goal["name"], entry)
+                        else:
+                            print("help: `%s-%s` closes by unfolding `%s` — paste this into proofs/Lib.antt:"
+                                  % (function, goal["name"], entry["spec"]), file=sys.stderr)
+                            for ln in entry["text"].rstrip("\n").splitlines():
+                                print("  " + ln, file=sys.stderr)
+                        break
+                if timed_out_goals:
+                    break
+        except (OSError, StepTimedOut):
+            pass
+        finally:
+            shutil.rmtree(probe_dir, ignore_errors=True)
+        not_tried = timed_out_goals + unreached
+        if not_tried > 0 and self.json is None:
+            if timed_out_goals > 0:
+                print("note: stopped trying unfoldings after %gs (%d open goal%s not tried; "
+                      "use --unfold-seconds to raise)"
+                      % (budget, not_tried, "" if not_tried == 1 else "s"), file=sys.stderr)
+            else:
+                print("note: %d further open goal%s not tried for unfolding"
+                      % (not_tried, "" if not_tried == 1 else "s"), file=sys.stderr)
+        return suggestions
 
     def source_line(self, path, number):
         """Line `number` (from 1) of a file that a step named, as the step read it, or None."""
@@ -10006,6 +10189,9 @@ def _parse_block(lines):
     """One block as a dict: its heading, its place (or None), and the lines below the excerpt, each with
     the four spaces that `diagnostic` puts before a message's later lines taken off."""
     severity, code, message = _BLOCK_HEAD.match(lines[0]).groups()
+    lint = _LINT.match(lines[0])
+    if code is None and lint:
+        code = lint.group(2)
     place, at = None, 1
     found = _BLOCK_PLACE.match(lines[1]) if len(lines) > 1 else None
     if found:
@@ -10083,6 +10269,7 @@ class JsonReport:
         self.ids = self.goals = self.errors = 0
         self.crate = None
         self.broken_by = None  # (function, how, goal, block) -> the entry of `broken by`, or None
+        self.goal_ids = {}  # (crate, function, goal_name) -> emitted goal id
 
     def emit(self, entry):
         entry = dict(reason=entry.pop("reason"), version=PROVE_JSON_VERSION, **entry)
@@ -10120,6 +10307,7 @@ class JsonReport:
             notes = goal["notes"]
             status = "open" if how.startswith("proofs/") else (
                 "timed_out" if any(_LIMIT_WORDS.search(n) for n in notes) else "refused")
+            self.goal_ids[(self.crate, function, goal["name"])] = self.ids
             self.emit({
                 "reason": "goal", "id": self.ids, "kind": "goal", "severity": "error", "code": "rattle.open-goal",
                 "status": status, "crate": self.crate, "declaration": function,
@@ -10129,6 +10317,20 @@ class JsonReport:
                 "broken_by": self.broken_by(function, how, goal, block) if self.broken_by else None})
             self.ids += 1
             self.goals += 1
+
+    def unfold_suggestion_line(self, function, goal_name, entry):
+        """Emit a verified unfolding suggestion after its `goal` line, referencing that goal's `id`."""
+        self.emit({
+            "reason": "unfold-suggestion",
+            "goal_id": self.goal_ids.get((self.crate, function, goal_name)),
+            "crate": self.crate,
+            "declaration": function,
+            "name": goal_name,
+            "spec": entry["spec"],
+            "module": entry["module"],
+            "file": "proofs/Lib.antt",
+            "text": entry["text"],
+        })
 
     def error_line(self, block):
         file, line, column = self.place(block)
@@ -10804,6 +11006,286 @@ def _bb_annotate(text, by):
     return "\n".join(out)
 
 
+# --- unfolding suggestions: try the top 3 crate spec functions on an open goal -------------------
+#
+# When a `theorem` step leaves a goal open, the most common missing line is `unfolding NAME` for an
+# `unfoldable pub` function in the crate's own `specs/`. We rank the crate's `unfoldable pub` spec
+# functions for the goal with IDF-weighted shared-symbol scoring (Meng-Paulson / MePo, dropping local
+# prover bindings `known.`, `now.`, `args.`, `this-call.`), try the top three one by one with `grind`
+# in a private scratch copy of `proofs/Lib.antt` under `target/prove/`, and print the pasteable text
+# for any goal that closes. Nothing in the project is edited, and `prove` still refuses.
+
+_UNFOLD_TRY = 3
+_UNFOLD_GOALS_MOST = 4
+_UNFOLD_SECONDS = 20.0
+_UNFOLD_DECL = re.compile(r"^(?:unfoldable\s+pub|pub\s+unfoldable)\s+([A-Za-z_][A-Za-z0-9_-]*)\b")
+_UNFOLD_TOP = re.compile(r"^(?:pub\s+|abbrev\s+|unfoldable\s+|from\s+|mod\s+|data\s+|record\s+)")
+_UNFOLD_MOD_HEADER = re.compile(r"^mod\s+\S+(.*?)\bwhere\s*$", re.MULTILINE)
+_UNFOLD_NEEDS_FROM = re.compile(r"^from\s+(\S+)\s+use\s+\S+-goal\b", re.MULTILINE)
+_UNFOLD_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_.'-]*")
+_UNFOLD_LOCAL_PREFIXES = ("known.", "now.", "args.", "this-call.")
+_UNFOLD_OPS = (
+    ("++", "op:++"), ("∷", "op:cons"), ("≤", "op:le"), ("<=", "op:le"), ("≥", "op:ge"), (">=", "op:ge"),
+    ("≡", "op:eq"), ("↔", "op:iff"), ("⊎", "op:sum"), ("×", "op:prod"), ("%", "op:mod"), ("^", "op:pow"),
+    ("/", "op:div"), ("*", "op:mul"), ("+", "op:add"), ("-", "op:sub"), ("<", "op:lt"),
+)
+_UNFOLD_STOP = frozenset((
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
+    "u", "v", "w", "x", "y", "z", "xs", "ys", "zs", "bs", "ih", "ok", "known", "args", "now", "result",
+    "this", "call", "target", "this_target", "this-call", "type", "prop", "unit", "let", "in", "where",
+    "record", "elim", "prim", "native", "rattle", "crate", "specs", "proofs", "needs", "given", "pub",
+    "abbrev", "unfoldable", "from", "use", "mod", "goal", "loop", "returns", "clause", "unnamed", "value",
+))
+
+
+def _unfold_symbols(text):
+    """Semantic symbols of a goal or spec declaration, dropping local bindings (`known.`, `now.`,
+    `args.`, `this-call.`) that never identify a reusable spec function."""
+    syms = set()
+    for pat, sym in _UNFOLD_OPS:
+        if pat in text:
+            syms.add(sym)
+    for tok in _UNFOLD_TOKEN.findall(text):
+        low = tok.lower()
+        if low.startswith(_UNFOLD_LOCAL_PREFIXES):
+            continue
+        for part in tok.split("."):
+            cleaned = part.strip("-'").lower()
+            if len(cleaned) >= 2 and cleaned not in _UNFOLD_STOP and not cleaned.isdigit():
+                syms.add(cleaned)
+                if "_" in cleaned:
+                    for sub in cleaned.split("_"):
+                        if len(sub) >= 3 and sub not in _UNFOLD_STOP:
+                            syms.add("sub:" + sub)
+    return syms
+
+
+def _unfold_spec_module(crate_name, path, crate_folder):
+    """The AnTT module name for a spec/lemma file of `crate_name` (matches `Prove.antt_words`)."""
+    rel = path.relative_to(crate_folder).as_posix()
+    if rel.startswith("specs/"):
+        inner = rel[len("specs/"):]
+    elif rel.startswith("lemmas/"):
+        inner = "Lemmas/" + rel[len("lemmas/"):]
+    else:
+        inner = rel
+    if inner.endswith(".antt"):
+        inner = inner[:-5]
+    parts = [p for p in inner.split("/") if p]
+    if parts and parts[-1] == "Lib":
+        parts.pop()
+    base = "Rattle.%s.specs" % crate_name
+    return "%s.%s" % (base, ".".join(parts)) if parts else base
+
+
+def _unfold_specs(crate_name, crate_folder, spec_files):
+    """Every `unfoldable pub` declaration in the crate's `specs/` (and `lemmas/`) files."""
+    found, seen = [], set()
+    for path in spec_files:
+        data = read_regular(path, _PROVE_CRATE_BYTES)
+        if data is None:
+            continue
+        module = _unfold_spec_module(crate_name, path, crate_folder)
+        lines = data.decode("utf-8", "replace").splitlines()
+        i = 0
+        while i < len(lines):
+            m = _UNFOLD_DECL.match(lines[i])
+            if not m:
+                i += 1
+                continue
+            name = m.group(1)
+            block = [lines[i]]
+            j = i + 1
+            while j < len(lines):
+                ln = lines[j]
+                if j > i + 1 and ln and not ln[0].isspace() and _UNFOLD_TOP.match(ln):
+                    break
+                block.append(ln)
+                j += 1
+            key = (module, name)
+            if key not in seen:
+                seen.add(key)
+                found.append({"name": name, "module": module,
+                              "symbols": _unfold_symbols(name + "\n" + "\n".join(block))})
+            i = j
+    return found
+
+
+def _unfold_rank(specs, goal_text, facts=None, limit=_UNFOLD_TRY):
+    """Top `limit` `unfoldable pub` specs for `goal_text` via IDF-weighted symbol overlap (MePo).
+    Also grants a modest bonus when a spec's exact name appears in the goal's `facts` (for example,
+    a loop invariant or `requires` clause)."""
+    if not specs or limit <= 0:
+        return []
+    gsyms = _unfold_symbols(goal_text)
+    fact_names = set()
+    if facts:
+        for fact in facts:
+            fact_names.update(_unfold_symbols(fact.get("text", "")))
+    if not gsyms and not fact_names:
+        return []
+    n = float(len(specs))
+    df = {}
+    for spec in specs:
+        for s in spec["symbols"]:
+            df[s] = df.get(s, 0) + 1
+    scored = []
+    for spec in specs:
+        syms = spec["symbols"]
+        common = gsyms & syms
+        name_low = spec["name"].lower()
+        in_goal = name_low in gsyms
+        in_facts = name_low in fact_names
+        if not common and not in_facts:
+            continue
+        rel = sum(math.log((n + 1.0) / (df.get(s, 0) + 1.0)) + 1.0 for s in common)
+        norm = sum(math.log((n + 1.0) / (df.get(s, 0) + 1.0)) + 1.0 for s in syms)
+        score = rel / (norm + 1.0)
+        if in_goal:
+            score += 2.0
+        elif in_facts:
+            score += 1.0
+        scored.append((score, spec["module"], spec["name"], spec))
+    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
+    return [row[3] for row in scored[:limit]]
+
+
+def _unfold_open_goals(text):
+    """[(function, goal, needs_module)] from a failed `theorem` step's `(stdout, stderr)`."""
+    out, seen = [], set()
+    for chunk in text:
+        blocks, _ = _blocks_of(chunk)
+        for lines in blocks:
+            block = _parse_block(lines)
+            heading = _GOALS_HEAD.match(block["message"])
+            if not heading:
+                continue
+            function = heading.group(1)
+            goals = _parse_goals(block["body"], function)
+            needs_module = None
+            for g in goals:
+                for p in g["paste"]:
+                    if p["purpose"] == "answer":
+                        found = _UNFOLD_NEEDS_FROM.search(p["text"])
+                        if found:
+                            needs_module = found.group(1)
+                            break
+                if needs_module:
+                    break
+            for g in goals:
+                key = (function, g["name"])
+                if key not in seen:
+                    seen.add(key)
+                    out.append((function, g, needs_module))
+    return out
+
+
+def _unfold_already_imported(lib_text, module, name):
+    """True when `lib_text` already has `from <module> use ... <name> ...`."""
+    pat = re.compile(r"^from\s+%s\b[^;\n]*\buse\b(.*?)(?=^(?:from|pub|mod|abbrev|unfoldable|[A-Za-z_])|\Z)"
+                     % re.escape(module), re.MULTILINE | re.DOTALL)
+    word = re.compile(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(name))
+    return any(word.search(m.group(1)) for m in pat.finditer(lib_text))
+
+
+def _unfold_snippet(existing_lib, answer, needs_module, spec):
+    """(scratch_lib_text, pasteable_text) to try `unfolding spec` + `grind` for `answer`, or
+    (None, None) if `existing_lib` already declares `pub <answer>`. The scratch file appends
+    the exact `pasteable_text` that is printed, so what the compiler checks is what the user pastes."""
+    if re.search(r"^\s*pub\s+%s(?![A-Za-z0-9_-])" % re.escape(answer), existing_lib, re.MULTILINE):
+        return None, None
+    goal_ident = "%s-goal" % answer
+    spec_name, spec_mod = spec["name"], spec["module"]
+    mod_match = _UNFOLD_MOD_HEADER.search(existing_lib)
+    base = existing_lib.rstrip("\n")
+    sep = "\n\n" if base else ""
+    if mod_match is None:
+        paste_lines = [
+            "from RattleGenerated.Prelude use ThisTarget",
+            "mod proofs ⦃this_target : ThisTarget⦄ where",
+            "from %s use %s" % (needs_module, goal_ident),
+            "from %s use %s" % (spec_mod, spec_name),
+            "pub %s {𝓁} : %s {𝓁}" % (answer, goal_ident),
+            "unfolding %s" % spec_name,
+            "%s known = grind" % answer,
+        ]
+    else:
+        lvl_match = re.search(r"\{([^{}]+)\}", mod_match.group(1))
+        if lvl_match:
+            lvl = lvl_match.group(1).strip().split(",")[0].strip()
+            paste_sig = "pub %s : %s {%s}" % (answer, goal_ident, lvl)
+        else:
+            paste_sig = "pub %s {𝓁} : %s {𝓁}" % (answer, goal_ident)
+        paste_lines = []
+        if not _unfold_already_imported(existing_lib, needs_module, goal_ident):
+            paste_lines.append("from %s use %s" % (needs_module, goal_ident))
+        if not _unfold_already_imported(existing_lib, spec_mod, spec_name):
+            paste_lines.append("from %s use %s" % (spec_mod, spec_name))
+        paste_lines += [
+            paste_sig,
+            "unfolding %s" % spec_name,
+            "%s known = grind" % answer,
+        ]
+    paste_text = "\n".join(paste_lines) + "\n"
+    return base + sep + paste_text, paste_text
+
+
+def _unfold_probe_argv(argv, probe_lib_rel, probe_out):
+    """Copy `argv` for an isolated unfold probe: redirects `--output` and `Lib.antt` to scratch files
+    and drops `--then-typing` (a suggestion only needs `theorem`)."""
+    words = [str(a) for a in argv]
+    out, replaced_lib = [], False
+    i = 0
+    while i < len(words):
+        if words[i] == "--then-typing":
+            i += 1
+            continue
+        if words[i] == "--output" and i + 1 < len(words):
+            out += ["--output", str(probe_out)]
+            i += 2
+            continue
+        if words[i] == "--antt" and i + 1 < len(words) and words[i + 1].startswith("Lib.antt="):
+            out += ["--antt", "Lib.antt=%s" % probe_lib_rel]
+            replaced_lib = True
+            i += 2
+            continue
+        out.append(words[i])
+        i += 1
+    if not replaced_lib:
+        at = out.index("--untracked") if "--untracked" in out else len(out)
+        out[at:at] = ["--antt", "Lib.antt=%s" % probe_lib_rel]
+    return out
+
+
+def _unfold_closed(status, out_text, err_text, function, goal_name):
+    """True only when the probe actually proved `(function, goal_name)`: either status 0 without a
+    no-proof compiler note, or a non-zero exit whose ONLY diagnostics are open-goal blocks and
+    `(function, goal_name)` is no longer among them."""
+    text = (out_text, err_text)
+    if any(_COMPILER_NOTE.match(ln) for t in text for ln in t.splitlines()):
+        return False
+    if status == 0:
+        return True
+    if status < 0 or status >= 128 or status in (_STEP_LIMIT, _STEP_EDITED):
+        return False
+    saw_goal_block = False
+    remaining = set()
+    for chunk in text:
+        blocks, _ = _blocks_of(chunk)
+        for lines in blocks:
+            block = _parse_block(lines)
+            heading = _GOALS_HEAD.match(block["message"])
+            if not heading:
+                return False  # any syntax, import, type or scope error rejects the probe
+            goals = _parse_goals(block["body"], heading.group(1))
+            if not goals:
+                return False
+            saw_goal_block = True
+            for g in goals:
+                remaining.add((heading.group(1), g["name"]))
+    return saw_goal_block and (function, goal_name) not in remaining
+
+
 def _foreign_assumed(project, args):
     """The names of the foreign functions that a proof of PROJECT takes on trust (what `status` lists as
     `assumed, not proved`), or [] when none, or when they cannot be read."""
@@ -10828,6 +11310,9 @@ def cmd_prove(args):
     step_limit = getattr(args, "step_limit", None)
     if step_limit is not None and not 0 < step_limit < 2**64:
         die("--step-limit must be a positive number below 2^64")
+    unfold_seconds = getattr(args, "unfold_seconds", None)
+    if unfold_seconds is not None and (not math.isfinite(unfold_seconds) or unfold_seconds < 0):
+        die("--unfold-seconds must be a non-negative number")
     if getattr(args, "check_kit", False):
         if step_limit is not None:
             die("--check-kit does not take --step-limit")
@@ -11075,7 +11560,7 @@ def check_once(args, out_name="check"):
                 guard(job.project, job.out / ".fingerprint")
                 job.drop_links()
             order = crate_order(job.project, pick_targets(job.project, args, "check"))
-            res.ok = job.steps(order, "bodies")
+            res.ok = job.steps(order, "bodies") and job.lint(order)
     except SystemExit as stop:
         res.problem = _problem_text(stop.code)
     except KeyboardInterrupt:
@@ -11543,8 +12028,10 @@ class Watch:
         if res.problem:
             head += _wrap("check  could not run: " + _plain(res.problem), w, p, "bad", 20)
         elif res.ok:
-            head.append(p("good", "check  ok") + _fit("  %.2f s  not a proof%s" % (
-                res.seconds, "  (names, types and borrows are fine)" if w >= 80 else ""), w - 9))
+            count = len(res.warnings)
+            more = "  %d warning%s" % (count, "" if count == 1 else "s") if count else (
+                "  (names, types and borrows are fine)" if w >= 80 else "")
+            head.append(p("good", "check  ok") + _fit("  %.2f s  not a proof%s" % (res.seconds, more), w - 9))
         else:
             errs, warns = res.errors, res.warnings
             head.append(p("bad", "check  %d error%s" % (len(errs), "" if len(errs) == 1 else "s"))
@@ -11736,6 +12223,9 @@ def cmd_watch(args):
 
 
 def check_flags(p):
+    p.add_argument("--warnings", choices=("allow", "warn", "deny"), default="warn",
+                   help="allow: leave out the warnings of `rattle lint` (an unused variable, import or item); "
+                   "deny: fail if there is one (default: %(default)s, show them)")
     p.add_argument("--message-format", choices=("human", "json"), default="human",
                    help="json: one JSON object per line on standard output, a line for each error or warning "
                    "and a last `check-finished` (see the README of cargo-rattle); the status lines stay on stderr")
@@ -13341,7 +13831,6 @@ class _TryEnv:
     def run(self, command, cwd):
         """(status, text) of one compiler step. A step that dies or takes too long is a failure that says so."""
         self.compiles += 1
-        limit = max(60, int(self.deadline - time.monotonic()) + 60)
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
         try:
@@ -14007,7 +14496,7 @@ def _try_register(tgt, file, item, what, cause, k, chain):
         """What a macro, or the text that a macro call is given, would have defined. It isn't parsed: a word after
         `fn` or `struct` is a name, unless the macro makes it (`$name`). A `fn` can be a method or stand alone."""
         for j in range(it.kw + 1, it.last):
-            word, name = toks[j][0], toks[j + 1][0]
+            word, name = toks[j][0], (toks[j + 1][0] if j + 1 < len(toks) else "")
             if word == "impl":
                 t, of = _try_impl_trait(toks, j, it.last)
                 if t in tgt.crate.defined:
@@ -14577,9 +15066,11 @@ def _try_members(folder, table):
         for pattern in ws.get("members", []):
             if not isinstance(pattern, str) or pattern.startswith("/") or ".." in Path(pattern).parts:
                 continue
+            if not Path(pattern).parts:  # `.`: the folder itself, in the list above (Python 3.11 and 3.12 can't glob it)
+                continue
             try:
                 hits = sorted(folder.glob(pattern))
-            except (ValueError, NotImplementedError):  # `.` (the folder itself, in the list above), `a**`, `C:/x`
+            except (ValueError, NotImplementedError):  # `a**`, `C:/x`
                 continue
             for hit in hits:
                 # a link in the middle of the way (`link/*`) leads out of the project, and a member is inside it
@@ -15254,25 +15745,27 @@ def _link_source(name, link):
     return resolved
 
 
-_TAR_EXTRAS = (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.XHDTYPE, tarfile.XGLTYPE,
-               tarfile.SOLARIS_XHDTYPE)
+def _tar_entry():
+    """The class of an entry of a tar. A long name and a list of attributes are entries too, and tarfile reads each of
+    them whole: one that says it is over MOST_FILE bytes is refused before that."""
+    extras = (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.XHDTYPE, tarfile.XGLTYPE,
+              tarfile.SOLARIS_XHDTYPE)
 
+    class _TarEntry(tarfile.TarInfo):
+        def _proc_member(self, tar):
+            if self.type in extras and not 0 <= self.size <= MOST_FILE:
+                raise ValueError("a header in it says that it has %d bytes, and the most is %d"
+                                 % (self.size, MOST_FILE))
+            return super()._proc_member(tar)
 
-class _TarEntry(tarfile.TarInfo):
-    """An entry of a tar. A long name and a list of attributes are entries too, and tarfile reads each of them whole:
-    one that says it is over MOST_FILE bytes is refused before that."""
-
-    def _proc_member(self, tar):
-        if self.type in _TAR_EXTRAS and not 0 <= self.size <= MOST_FILE:
-            raise ValueError("a header in it says that it has %d bytes, and the most is %d" % (self.size, MOST_FILE))
-        return super()._proc_member(tar)
+    return _TarEntry
 
 
 def _unpack_tar(archive, stage):
     """Files and folders are written as they come. A symbolic link to a file of the archive is
     written as a copy of that file, after the others: nothing that is a link is on the disk."""
     state, links, files = _Stage(stage), [], {}
-    with tarfile.open(archive, "r:*", tarinfo=_TarEntry) as tar:
+    with tarfile.open(archive, "r:*", tarinfo=_tar_entry()) as tar:
         for member in tar:
             name = member.name.removeprefix("./")
             if member.isdir() and name in ("", "."):
@@ -16337,6 +16830,10 @@ def main():
                    help="json: one JSON object per line on standard output, a line for each open goal "
                    "and a last one for the end (stack/cargo-rattle/PROVE-JSON.md); the status lines stay on stderr")
     p.add_argument("--no-values", action="store_true", help="do not say the values that a refused goal shows")
+    p.add_argument("--no-unfold", action="store_true", help="do not try unfolding crate specs on open goals")
+    p.add_argument("--unfold-seconds", type=float, metavar="SECONDS", default=_UNFOLD_SECONDS,
+                   help="time budget in seconds for unfolding suggestions after a refusal (default: %g)"
+                   % _UNFOLD_SECONDS)
     p.add_argument("--run-values", action="store_true", help="also build the function and run it on the values "
                    "of a refused goal, to say what it returns. This starts the package's own code: use it on "
                    "a package that you wrote or have read")

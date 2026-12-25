@@ -354,8 +354,26 @@ CONTROLS = [
     (".github/actions/bazel/action.yml", "        path: ${{ runner.temp }}/seedkept\n", "        path: ${{ runner.temp }}/seed\n",
      "test_workflow_rules", "test_every_cache_entry_is_restored_from_the_path_it_is_saved_from"),
     # bazel test is used for a workspace that holds no test.
+    (CI + "bazel_select.py", "    if own is not None:\n        return float(own)\n", "",
+     "test_bazel_select", ("test_the_time_of_a_target_itself_wins_over_its_package", "test_the_slowest_tests_never_meet_in_one_shard")),
     (CI + "bazel_select.py", '["test", *TEST_FLAGS] if s["ws"] == "rattle" else', '["test", *TEST_FLAGS] if True else',
      "test_bazel_select", "test_a_workspace_without_tests_is_built_not_tested"),
+    # A timed label that names no target (a renamed slow test) is a weight that balances nothing and hides the rename.
+    (CI + "bazel_select.py", "        found.update((n, n + \"_test\"))\n", "        found.add(n)\n",
+     "test_bazel_select", ("test_names_come_from_a_name_a_macro_suffix_and_the_rows_of_a_loop",
+                           "test_a_label_that_names_a_target_passes_and_one_that_names_none_is_listed_with_its_reason")),
+    (CI + "bazel_select.py", "    if suffixes:\n", "    if False:\n",
+     "test_bazel_select", ("test_names_come_from_a_name_a_macro_suffix_and_the_rows_of_a_loop",
+                           "test_a_label_that_names_a_target_passes_and_one_that_names_none_is_listed_with_its_reason")),
+    (CI + "bazel_select.py", "                if name in target_names(text):\n", "                if True:\n",
+     "test_bazel_select", ("test_a_label_that_names_a_target_passes_and_one_that_names_none_is_listed_with_its_reason",
+                           "test_the_command_exits_with_1_and_names_the_label")),
+    (CI + "bazel_select.py", "            gone.append((label, f\"{pkg} has no BUILD file\"))\n", "            pass\n",
+     "test_bazel_select", "test_a_label_that_names_a_target_passes_and_one_that_names_none_is_listed_with_its_reason"),
+    (CI + "bazel_select.py", "        return 1 if gone else 0\n", "        return 0\n",
+     "test_bazel_select", "test_the_command_exits_with_1_and_names_the_label"),
+    (CI + "bazel_timings.json", "weights for balancing the shards, not wall time", "times of the shards",
+     "test_bazel_select", "test_the_file_says_that_its_times_are_weights_and_not_wall_time"),
     # A missing lock file stops every query.
     (CI + "bazel_select.py", '"--lockfile_mode=error" if (Path(cwd) / "MODULE.bazel.lock").is_file() else "--lockfile_mode=update"', '"--lockfile_mode=error"',
      "test_bazel_select", "test_a_workspace_without_a_lock_file_updates_it_instead_of_stopping"),
@@ -673,7 +691,9 @@ CONTROLS = [
      "test_bazel_select", ("test_a_target_that_was_never_timed_is_not_free", "test_the_longest_measured_prefix_wins",
                            "test_what_does_not_fit_is_left_out_and_never_dropped_silently", "test_the_summary_names_what_was_left_out",
                            "test_a_large_workspace_leaves_a_shard_for_each_small_one",
-                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last")),
+                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_time_of_a_target_itself_wins_over_its_package",
+                           "test_the_slowest_tests_never_meet_in_one_shard")),
     # The proofs of the compiler are run as plain tests.
     (CI + "bazel_select.py", "                tests += [(ws, l) for l in labels if l not in proved]", "                tests += [(ws, l) for l in labels]",
      "test_bazel_select", ("test_the_members_of_the_proved_set_are_proofs_not_tests", "test_a_change_to_a_build_input_selects_everything",
@@ -841,6 +861,15 @@ CONTROLS = [
      'test_check_watch', 'test_each_draw_goes_over_the_old_screen_and_never_blanks_it'),
     ('stack/cargo-rattle/cargo-rattle', 'start = max(0, column - room // 2) if column + 4 > room else 0', 'start = 0',
      'test_check_watch', 'test_a_narrow_window_keeps_the_words_and_the_mark_that_points_at_the_error'),
+    # --- stack/cargo-rattle/starter.py: what it keeps of the program counts for these very bytes, made by this Python, and lies beside it
+    ("stack/cargo-rattle/starter.py", 'head = MAGIC_NUMBER + (3).to_bytes(4, "little") + source_hash(source)', 'head = MAGIC_NUMBER + (3).to_bytes(4, "little") + len(source).to_bytes(8, "little")',
+     'test_starter', ('test_another_program_with_the_old_size_and_time_is_run', 'test_its_bytecode_is_kept_and_used')),
+    ("stack/cargo-rattle/starter.py", 'if data.startswith(head):', 'if data[4:16] == head[4:]:',
+     'test_starter', 'test_what_another_python_kept_is_not_used'),
+    ("stack/cargo-rattle/starter.py", 'except (OSError, ValueError, EOFError, TypeError):', 'except (OSError, ValueError):',
+     'test_starter', 'test_a_kept_file_that_was_cut_off_is_made_again'),
+    ("stack/cargo-rattle/cargo-rattle", 'bisect, difflib, fnmatch, lzma, random = (_Later(name) for name in ("bisect", "difflib", "fnmatch", "lzma", "random"))', 'import bisect, difflib, fnmatch, lzma, random',
+     'test_starter', 'test_a_command_that_needs_no_network_and_no_archive_imports_nothing_for_them'),
     # --- stack/cargo-rattle: `prove` and the seal of its proof kit, the review's decisions
     ("stack/cargo-rattle/cargo-rattle", 'return (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev)', 'return (st.st_size, st.st_mtime_ns, st.st_ino, st.st_dev)',
      'test_prove_floor', ('test_a_flipped_byte_with_the_old_size_and_time_is_found', 'test_another_compiler_with_the_old_size_and_time_is_found')),
@@ -1267,9 +1296,9 @@ CONTROLS = [
     # a shared object that was there already says nothing of what it does not promise
     ("stack/cargo-rattle/cargo-rattle", '            self.shared_note(final)\n            return True\n', '            return True\n',
      'test_shared', 'test_a_second_build_says_again_what_the_shared_object_does_not_promise'),
-    # `members = ["."]` of a Cargo workspace ends `try` with a traceback
-    ("stack/cargo-rattle/cargo-rattle", '            except (ValueError, NotImplementedError):  # `.` (the folder', '            except ZeroDivisionError:  # `.` (the folder',
-     'test_try', 'test_a_workspace_may_name_its_own_folder_as_a_member'),
+    # a pattern in a Cargo workspace's `members` that this Python can't search for ends `try` with a traceback
+    ("stack/cargo-rattle/cargo-rattle", '            except (ValueError, NotImplementedError):  # `a**`, `C:/x`', '            except ZeroDivisionError:  # `a**`, `C:/x`',
+     'test_try', 'test_a_pattern_that_python_refuses_is_passed_over'),
     ("stack/cargo-rattle/cargo-rattle", '            ours = not inside or (any(sign in inside for sign in _TARGET_SIGNS[name]) and ".cargo-lock" not in inside)', '            ours = True',
      'test_delete_only_ours', ('test_a_debug_folder_of_the_person_without_our_sign_is_not_deleted', 'test_clean_release_of_a_named_folder_with_a_release_folder_of_the_person_deletes_nothing',
                                'test_a_release_folder_that_cargo_made_is_not_deleted')),
@@ -1318,7 +1347,7 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "        if real in seen:\n            continue\n        seen.add(real)\n", "        seen.add(real)\n",
      "test_doc_tests", "test_a_module_line_that_leads_back_to_a_file_does_not_read_it_again"),
     # --- a header in a tar decides how much is read into memory
-    ("stack/cargo-rattle/cargo-rattle", "tarfile.open(archive, \"r:*\", tarinfo=_TarEntry)", "tarfile.open(archive, \"r:*\")",
+    ("stack/cargo-rattle/cargo-rattle", "tarfile.open(archive, \"r:*\", tarinfo=_tar_entry())", "tarfile.open(archive, \"r:*\")",
      "test_toolchain_headers", "test_a_header_of_two_mebibytes"),
     # --- a manifest that is no plain file or has no end is read all the same; JSON that nests too deeply ends in a traceback
     ("stack/cargo-rattle/cargo-rattle", "    if stat.S_ISREG(os.stat(path).st_mode):\n        with open(path, \"rb\") as f:\n            data = f.read(MOST_MANIFEST + 1)", "    if True:\n        with open(path, \"rb\") as f:\n            data = f.read(MOST_MANIFEST + 1)",

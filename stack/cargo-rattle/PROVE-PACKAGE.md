@@ -21,8 +21,10 @@ and a hole each give the compiler's message, no `Proved`, and exit status 101.
 ## What a yes rests on
 
 - This compiler (`rattle`), which links AnTT. Neither is itself verified.
-- The logic (`prove/source`, 41 AnTT libraries whose hashes the compiler knows) and the standard library's contracts
-  and proofs. `prove/prebuilt` holds the results that Bazel's steps made when this package was made, and
+- The logic (the AnTT libraries in `prove/source`: 41, and one more for a program on Linux) and the standard
+  library's contracts and proofs. The compiler knows the hashes of the first 37 libraries, which say what MIR, a
+  contract and a verdict mean. It does not have the hashes of the others built in. `prove/logic.hashes` and
+  `prove/linux_logic.hashes` list them. `prove/prebuilt` holds the results that Bazel's steps made when this package was made, and
   `prove/KIT.json` lists each file of `prove/` with its size and sha256. `prove` checks them all before it starts: the first
   time it reads and hashes every file, and it then keeps a seal in your own folder (`kit-seal`, beside the records of
   `status`) of what the file system says of each file (size, modification time, change time, inode). The next runs
