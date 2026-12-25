@@ -42,8 +42,9 @@ class WhatTheProofsRestOn(unittest.TestCase):
 
     def test_each_library_that_the_logic_imports_is_trusted(self):
         build = (T.ROOT / "rattle/bazel/BUILD.bazel").read_text()
-        folders = {label.replace(":", "/") for label in re.findall(r'"//([a-z/_]+(?::[a-z]+)?)": "[A-Za-z]+",', build)}
+        folders = {label.replace(":", "/") for label in re.findall(r'"//([a-z0-9_/-]+(?::[a-z0-9_-]+)?)": "[A-Za-z0-9_.]+"\s*[,}]', build)}
         self.assertIn("antt/seplogic", folders)
+        self.assertIn("logic/linux/host", folders)  # alone on its line, so no comma follows it
         for folder in folders:
             here = T.ROOT / "rattle" / folder
             if folder.startswith("antt/"):
