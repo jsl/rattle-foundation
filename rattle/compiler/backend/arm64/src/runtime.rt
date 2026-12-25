@@ -712,6 +712,34 @@ fn copy_file_time(b: &mut CodeBuf, at: u32) {
     b.emit(str_uoff(Width::B64, X10, SP, at.wrapping_add(1)));
 }
 
+/// Refuses a `tv_nsec` that Linux refuses, which is `nsec_valid` in `fs/utimes.c`: a thousand
+/// million or more, or negative, bar the two values that stand for `UTIME_NOW` and `UTIME_OMIT`.
+/// Read unsigned, one comparison covers both ends, since a negative nanosecond count reads as a
+/// number far above a thousand million.
+fn refuse_wide_nsec(b: &mut CodeBuf, at: u32, refused: usize) {
+    let fine = b.new_label();
+    b.emit(ldr_uoff(Width::B64, X9, X2, at));
+    b.load_imm(X10, 1_000_000_000);
+    b.emit(cmp_reg(X9, X10));
+    b.b_cond(Cond::Lo, fine);
+    b.load_imm(X10, 0x3FFF_FFFE); // UTIME_OMIT
+    b.emit(cmp_reg(X9, X10));
+    b.b_cond(Cond::Eq, fine);
+    b.load_imm(X10, 0x3FFF_FFFF); // UTIME_NOW
+    b.emit(cmp_reg(X9, X10));
+    b.b_cond(Cond::Ne, refused);
+    b.bind(fine);
+}
+
+/// Branches away when the descriptor is Linux's `AT_FDCWD`, which stands for the working
+/// directory and never for a file of its own.
+fn leave_if_at_fdcwd(b: &mut CodeBuf, away: usize) {
+    b.emit(uxt(Width::B32, X9, X0));
+    b.load_imm(X10, 0xFFFF_FF9C);
+    b.emit(cmp_reg(X9, X10));
+    b.b_cond(Cond::Eq, away);
+}
+
 /// Translates Linux's sockaddr_in ([2, 0]), sockaddr_in6 ([10, 0]) and sockaddr_un ([1, 0]) to Darwin's
 /// ([16, 2], [28, 30] and [length, 1]) in a copy in the 128 bytes at SP, and points the register to it.
 /// It leaves an address in Darwin's form as it is.
@@ -1791,22 +1819,87 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
         }
         CallKind::Utimensat => {
             let no_times = b.new_label();
+            let one_stands = b.new_label();
+            let copy_done = b.new_label();
+            let the_working_directory = b.new_label();
             let by_path = b.new_label();
+            let null_path = b.new_label();
+            let on_descriptor = b.new_label();
+            let nothing = b.new_label();
+            let no_such_file = b.new_label();
+            let refused = b.new_label();
             let done = b.new_label();
-            b.emit(sub_imm(SP, SP, 48));
+            let leave = b.new_label();
+            // 64 bytes: two timespecs copied at 0 and 16, the saved pair at 32, and the two bytes
+            // of the name `.` at 48, for the one shape that has to be given a name it did not come
+            // with. See `the_working_directory` below.
+            b.emit(sub_imm(SP, SP, 64));
             b.emit(stp_off(FP, LR, SP, 4));
             b.cbz(X2, no_times);
+            // Two UTIME_OMITs answer 0 before anything else is read: not the flags, not the
+            // descriptor, not the path. `fs/utimes.c` short circuits in the call itself.
+            b.emit(ldr_uoff(Width::B64, X9, X2, 1));
+            b.emit(ldr_uoff(Width::B64, X10, X2, 3));
+            b.load_imm(X11, 0x3FFF_FFFE);
+            b.emit(cmp_reg(X9, X11));
+            b.b_cond(Cond::Ne, one_stands);
+            b.emit(cmp_reg(X10, X11));
+            b.b_cond(Cond::Eq, nothing);
+            b.bind(one_stands);
+            refuse_wide_nsec(&mut b, 1, refused);
+            refuse_wide_nsec(&mut b, 3, refused);
+            b.bind(no_times);
+            // Linux refuses every flag but AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH, and does so
+            // before it resolves the path, so an unknown bit answers EINVAL and not ENOENT.
+            b.emit(uxt(Width::B32, X3, X3));
+            b.load_imm(X9, 0xFFFF_EEFF); // every bit but 0x100 and 0x1000
+            b.emit(and_reg(X9, X3, X9));
+            b.cbnz(X9, refused);
+            b.cbz(X2, copy_done);
             copy_file_time(&mut b, 0);
             copy_file_time(&mut b, 2);
             b.emit(mov_sp(X2, SP));
-            b.bind(no_times);
-            b.emit(lsr_imm(X9, X3, 12)); // AT_EMPTY_PATH: the descriptor is the file itself
+            b.bind(copy_done);
+            // The descriptor form is the one Linux takes for a null pathname with a descriptor
+            // that is not AT_FDCWD. It is not AT_EMPTY_PATH that selects it: beside a pathname
+            // that flag only permits an empty one, and the path is still what gets stamped.
+            // Two shapes reach the descriptor's own file, and the flag alone decides neither.
+            // A pathname with nothing in it, beside AT_EMPTY_PATH: `path_init` starts the walk
+            // at the descriptor's file and `link_path_walk` returns there at once, the ENOTDIR
+            // guard being conditioned on the name not being empty. And a null pathname with a
+            // descriptor that is not AT_FDCWD, which is the form `do_utimes_fd` serves.
+            b.cbz(X1, null_path);
+            b.emit(ldr_uoff(Width::B8, X9, X1, 0));
+            b.cbnz(X9, by_path); // a pathname with something in it is resolved, flag or no flag
+            b.emit(lsr_imm(X9, X3, 12));
             b.emit(movz(X10, 1, 0));
             b.emit(and_reg(X9, X9, X10));
-            b.cbz(X9, by_path);
+            // An empty pathname with no AT_EMPTY_PATH beside it: ENOENT, and before the
+            // descriptor is read. Linux raises it in `do_getname`, which runs before the
+            // descriptor is looked at at all, so a closed one answers ENOENT and not EBADF.
+            // Darwin has no such answer to give: `nameiat` reads the descriptor first and
+            // says ENOTDIR for a file, EBADF for a closed one, so the number is made here.
+            b.cbz(X9, no_such_file);
+            leave_if_at_fdcwd(&mut b, the_working_directory);
+            b.b(on_descriptor);
+            b.bind(null_path);
+            leave_if_at_fdcwd(&mut b, by_path); // AT_FDCWD with a null name: the path form faults
+            b.cbnz(X3, refused); // that form refuses every flag, before it reads the descriptor
+            b.bind(on_descriptor);
             b.emit(mov_reg(X1, X2));
             b.call_import(IMP_FUTIMENS);
             b.b(done);
+            // An empty name with AT_EMPTY_PATH beside AT_FDCWD is the working directory, and Darwin
+            // has no way to say that: its `namei` refuses an empty name outright. The name `.` is
+            // how the directory is spelled instead, which is what this tree's Windows port already
+            // does for the same call (`library/std/src/os/windows/files/control.rt`). It is not a
+            // perfect stand-in: `.` is resolved, so it wants the search bit on the directory, while
+            // Linux's empty-name form walks no component and wants nothing. Measured on macOS 26.2,
+            // a directory at mode 0400, 0200 or 0000 answers EACCES here where Linux answers 0.
+            b.bind(the_working_directory);
+            b.emit(movz(X9, 0x2E, 0)); // '.', and the byte above it is already zero
+            b.emit(str_uoff(Width::B16, X9, SP, 24)); // scaled by two: byte 48
+            b.emit(add_imm(X1, SP, 48));
             b.bind(by_path);
             fix_dirfd(&mut b, X0);
             // AT_SYMLINK_NOFOLLOW is 0x100 on Linux and 0x20 on Darwin.
@@ -1817,8 +1910,18 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.call_import(IMP_UTIMENSAT);
             b.bind(done);
             check_int_error(&mut b);
+            b.b(leave);
+            b.bind(nothing);
+            b.emit(movz(X0, 0, 0));
+            b.b(leave);
+            b.bind(no_such_file);
+            b.emit(movn(X0, 1, 0)); // -2 (-ENOENT)
+            b.b(leave);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.bind(leave);
             b.emit(ldp_off(FP, LR, SP, 4));
-            b.emit(add_imm(SP, SP, 48));
+            b.emit(add_imm(SP, SP, 64));
             b.emit(RET);
         }
         CallKind::Vectored2(positioned, plain) => {
