@@ -1524,3 +1524,4 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/unbound.rs", "change": "edited", "why": "Update the `Begins::Modules` pattern for the co-named type field (E269)"}
   - {"path": "antt/docs/elaborator/codes/Scope-a-c.md", "change": "edited", "why": "Regenerated catalog of scope findings: `covered-module-operator` (E269)"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row E269 is shut: what it was, which releases, how it was found, which tests hold it"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports"}

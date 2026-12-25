@@ -43,6 +43,7 @@ NOT_COVERED = {
     "TlsAlloc": "thread-local storage; the model has no TLS",
     "TlsGetValue": "thread-local storage; the model has no TLS",
     "TlsSetValue": "thread-local storage; the model has no TLS",
+    "VirtualQuery": "asks about the page after a range, which may be another's; the model speaks only of the program's own regions",
 }
 
 
