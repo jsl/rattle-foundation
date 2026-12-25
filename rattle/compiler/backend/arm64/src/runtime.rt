@@ -712,10 +712,23 @@ fn copy_file_time(b: &mut CodeBuf, at: u32) {
     b.emit(str_uoff(Width::B64, X10, SP, at.wrapping_add(1)));
 }
 
-/// Copies Linux's two timevals from `src` to two timespecs in the 32 bytes at SP, the
-/// microseconds becoming nanoseconds. `src` must be none of X9, X10 and X11, which this clobbers.
-/// `refuse_wide_fraction` has already turned away a count of a million or more, so the
-/// thousandfold cannot reach the top of the register.
+/// Branches to `bad` if the signed 32-bit `tz_minuteswest` at the start of the timezone at `src` is
+/// outside -900 to 900, the range Linux accepts. xnu has no such check, so a privileged program
+/// would set a zone Linux refuses. Adding 900 and comparing unsigned catches both ends at once:
+/// a value in range lands in 0 to 1800, and anything else, negative included, lands above it.
+/// A null timezone passes, which both systems accept. It uses X10, and runs before any stack is
+/// taken, so `bad` has nothing to give back.
+fn refuse_wide_zone(b: &mut CodeBuf, src: u32, bad: usize) {
+    let fine = b.new_label();
+    b.cbz(src, fine);
+    b.emit(ldr_uoff(Width::B32, X10, src, 0));
+    b.emit(sxt(Width::B32, X10, X10));
+    b.emit(add_imm(X10, X10, 900));
+    b.emit(cmp_imm(X10, 1800));
+    b.b_cond(Cond::Hi, bad);
+    b.bind(fine);
+}
+
 /// Branches to `bad` if the number at `src`, `at` words in, is `limit` or more. Linux answers EINVAL
 /// for a second's fraction out of range; Darwin carries the excess into the seconds instead, so the
 /// call would move the time rather than refuse it. Measured on macOS 26.2: `utimensat` with a
@@ -734,6 +747,10 @@ fn refuse_wide_fraction(b: &mut CodeBuf, src: u32, at: u32, limit: u64, bad: usi
     b.bind(fine);
 }
 
+/// Copies Linux's two timevals from `src` to two timespecs in the 32 bytes at SP, the microseconds
+/// becoming nanoseconds. `src` must be none of X9, X10 and X11, which this clobbers.
+/// `refuse_wide_fraction` has already turned away a count of a million or more, so the thousandfold
+/// cannot reach the top of the register.
 fn copy_timeval_pair(b: &mut CodeBuf, src: u32) {
     b.load_imm(X11, 1000);
     let mut at: u32 = 0;
@@ -1858,11 +1875,17 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
         }
         CallKind::Settimeofday => {
             // Darwin reads the microseconds from the low four bytes of Linux's eight, so the value
-            // passes as it is, but it never refuses a count of a million: the kernel normalises it
-            // into the seconds. Measured unprivileged: this port answered EPERM where Linux answers
-            // EINVAL. A null timeval is left to the call, which both systems accept.
+            // passes as it is. Three ranges do not. Darwin never refuses a microsecond count of a
+            // million, it has no upper bound on the seconds where Linux refuses from 8277292036 on,
+            // and it does not hold `tz_minuteswest` to -900..900 as Linux does; the kernel
+            // normalises what it is given instead, so a privileged program would set a time or a
+            // zone that Linux refuses outright. Measured unprivileged: this port answered EPERM
+            // where Linux, which checks the ranges before the privilege, answers EINVAL. A null
+            // timeval or timezone is left to the call, which both systems accept.
             let wide = b.new_label();
             refuse_wide_fraction(&mut b, X0, 1, 1_000_000, wide);
+            refuse_wide_fraction(&mut b, X0, 0, 8_277_292_036, wide);
+            refuse_wide_zone(&mut b, X1, wide);
             b.emit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.call_import(IMP_SETTIMEOFDAY);
@@ -1882,26 +1905,28 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(RET);
         }
         CallKind::ClockSet => {
-            // Only REALTIME can be set, on either system, so the table of `clock_gettime` is read
-            // for 0 alone and every other number is refused. Reading it whole would be wrong, not
-            // merely coarse: it sends Linux's REALTIME_COARSE (5) to Darwin's REALTIME, which *is*
-            // settable, where Linux has no way to set clock 5 and answers EINVAL. Linux's alarm and
-            // TAI clocks (8 and 11) can be set by a privileged program and are refused here, as
-            // they are for `clock_gettime`.
-            // Libc reads the timespec before it looks at the privilege, and only for REALTIME, so a
-            // null one faults inside it where Linux answers EFAULT. Measured on macOS 26.2:
-            // `clock_settime(CLOCK_REALTIME, NULL)` ends the program with signal 11.
+            // Only REALTIME can be set, on Darwin and on Linux, and Darwin numbers it 0 as Linux
+            // does, so clock 0 goes through untranslated and every other number is refused outright.
+            // The table of `clock_gettime` must not stand in for that refusal: it sends Linux's
+            // REALTIME_COARSE (5) to Darwin's REALTIME, which *is* settable, where Linux has no way
+            // to set clock 5. Linux's alarm and TAI clocks (8 and 11) carry no `clock_set` either,
+            // so refusing them matches it. The clock is judged before the pointer, the way Linux
+            // judges it, or `clock_settime(5, NULL)` would answer EFAULT where Linux answers EINVAL.
             let fault = b.new_label();
             let wide = b.new_label();
+            b.cbnz(X0, wide);
+            // Libc reads the timespec before it looks at the privilege, so a null one faults inside
+            // it where Linux answers EFAULT. Measured on macOS 26.2: it ends the program by signal 11.
             b.cbz(X1, fault);
             // Libc divides the nanoseconds by a thousand without looking at them, so a count of a
             // billion reaches `settimeofday` as a million microseconds, which the kernel carries
-            // into the seconds. Measured unprivileged: this port answered EPERM where Linux, which
-            // checks the range before the privilege, answers EINVAL.
+            // into the seconds; and xnu has no upper bound on the seconds, where Linux refuses from
+            // 8277292036 on. Measured unprivileged: this port answered EPERM where Linux, which
+            // checks both ranges before the privilege, answers EINVAL.
             refuse_wide_fraction(&mut b, X1, 1, 1_000_000_000, wide);
+            refuse_wide_fraction(&mut b, X1, 0, 8_277_292_036, wide);
             b.emit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
-            translate_number(&mut b, X0, Translated::Clock, 0, true);
             b.call_import(IMP_CLOCK_SETTIME);
             check_int_error(&mut b);
             b.emit(ldp_post(FP, LR, SP, 2));

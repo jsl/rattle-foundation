@@ -9,8 +9,9 @@ use crate::arm64::Width;
 use crate::data::{Interner, only_function};
 use crate::emit::{Home, atomic_width, compile_function, place_homes, read_variant, refuse_missing};
 use crate::arm64::{
-    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X15, X16, X17, X19, add_reg, adr,
-    b_cond, b_rel, blr, br, cmn_imm, cmp_imm, cmp_reg, csel, ldr_uoff, ldur, lsr_imm, mov_sp, movk, movz, mul, str_uoff, stp_pre, sub_imm,
+    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X15, X16, X17, X19, add_imm, add_reg, adr,
+    b_cond, b_rel, blr, br, cmn_imm, cmp_imm, cmp_reg, csel, ldr_uoff, ldur, lsr_imm, mov_sp, movk, movn, movz, mul, str_uoff, stp_pre,
+    sub_imm,
     sub_sp_reg,
     sxt, uxt,
 };
@@ -258,12 +259,22 @@ fn each_call_of_the_time_group_has_a_routine() {
     for name in ["utimes", "futimesat"] {
         assert!(has_word(&emit_syscall(name), mul(X10, X10, X11)));
     }
-    // Only clock 0 may be set, so every other number has to be refused. Reading the table of
-    // `clock_gettime` whole would send Linux's REALTIME_COARSE (5) to Darwin's REALTIME, which is
-    // settable: the routine would carry it through instead, and would write Darwin's 6 for 1 and 7.
+    // Only clock 0 may be set, so every other number is refused outright, before the pointer is
+    // looked at. The table of `clock_gettime` must not stand in for that: it would carry Linux's
+    // REALTIME_COARSE (5) through to Darwin's settable REALTIME, and would write Darwin's 6 for
+    // clocks 1 and 7. Writing its no-such-number would be wrong in a quieter way, leaning on Darwin
+    // to reject clock 64 and answering EFAULT first when the timespec is null.
     let b = emit_syscall("clock_settime");
-    assert!(has_word(&b, movz(X0, NO_SUCH_NUMBER, 0)));
+    assert!(!has_word(&b, movz(X0, NO_SUCH_NUMBER, 0)));
     assert!(!has_word(&b, movz(X0, 6, 0)));
+    assert!(has_word(&b, movn(X0, 21, 0))); // -22, the refused clock and the ranges
+    assert!(has_word(&b, movn(X0, 13, 0))); // -14, the null timespec
+    // Linux holds `tz_minuteswest` to -900..900 and Darwin does not, so `settimeofday` widens the
+    // field with sign and tests the shifted value against the width of that range.
+    let b = emit_syscall("settimeofday");
+    assert!(has_word(&b, sxt(Width::B32, X10, X10)));
+    assert!(has_word(&b, add_imm(X10, X10, 900)));
+    assert!(has_word(&b, cmp_imm(X10, 1800)));
     // The slot of each import has to hold the symbol it is named for: nothing else checks these,
     // and a slot off by one would send `settimeofday` to `_time`, which answers a plain number.
     assert!(LIBSYSTEM_IMPORTS[IMP_GETTIMEOFDAY as usize] == "_gettimeofday");

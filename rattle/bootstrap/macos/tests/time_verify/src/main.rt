@@ -17,8 +17,10 @@
 //! Only clock 0 can be set. The table of `clock_gettime` sends Linux's
 //! REALTIME_COARSE (5) to Darwin's REALTIME, which is settable, so a routine
 //! that read that table whole would carry clock 5 through where Linux answers
-//! EINVAL. Clocks 1, 5, 6 and 7 are therefore required to answer EINVAL, not
-//! merely to fail: unprivileged, carrying 5 through would answer EPERM.
+//! EINVAL. Clocks 1, 5, 6, 7, 8 and 11 are therefore required to answer EINVAL,
+//! not merely to fail: unprivileged, carrying 5 through would answer EPERM. The
+//! clock must also be judged before the pointer, which `clock_settime(5, NULL)`
+//! checks: judged after, it answers the null guard's EFAULT instead.
 //!
 //! Darwin has no `futimesat`, so the call goes through `utimensat`: the check
 //! uses `AT_FDCWD` with a relative name, which needs both -100 becoming -2 and
@@ -27,6 +29,15 @@
 //! A privileged run carries `settimeofday` and `clock_settime(0)` through. Both
 //! write back the instant just read, so the clock moves by no more than the few
 //! microseconds that takes; in a privileged container that clock is the host's.
+//! The probes that sit just inside a bound do reach the kernel, and would move
+//! the clock by up to a second, so a run that carried the first call through
+//! prints SKIP for them instead. The out-of-range probes are refused before the
+//! call and reach nothing, privileged or not.
+//!
+//! Darwin holds neither of the ranges Linux holds around the seconds and the
+//! timezone: it has no upper bound on `tv_sec`, where Linux refuses from
+//! 8277292036 on, and it does not keep `tz_minuteswest` within -900 to 900. Both
+//! are refused here, at both ends, since the comparison is what would be wrong.
 //!
 //! The file this makes is named relatively, as in `syscall_verify`, because
 //! `check_native.py` runs the program somewhere of its own. It is unlinked
@@ -172,28 +183,73 @@ fn check_settimeofday() -> Result<(), u8> {
     }
     // Unprivileged this is EPERM; privileged it goes through. Both are right.
     // What is wrong is a row that is absent, which the check above catches.
-    if answer < 0 {
-        println!("PASS: settimeofday refused with {answer}, which is not ENOSYS");
-    } else {
+    let privileged = answer >= 0;
+    if privileged {
         println!("PASS: settimeofday carried through, the instant just read written back");
+    } else {
+        println!("PASS: settimeofday refused with {answer}, which is not ENOSYS");
     }
 
-    // A microsecond count of a million. Linux answers EINVAL; Darwin never refuses one,
-    // the kernel normalises it into the seconds instead.
+    // Three ranges Darwin does not hold to and Linux does. Each is refused before the
+    // call, so none of these three reaches the kernel even in a privileged run.
+    let seconds = get_u64(&now, 0);
     put_u64(&mut now, 8, 1_000_000);
     let answer = linux::settimeofday(Some(&now), None);
     if answer != EINVAL {
         eprintln!("FAIL: settimeofday with tv_usec=1000000 answered {answer}, expected -22 (EINVAL)");
         return Err(32);
     }
-    // The number just below it must still reach the call, or the bound is off by one.
+    put_u64(&mut now, 8, 0);
+    put_u64(&mut now, 0, 8_277_292_036);
+    let answer = linux::settimeofday(Some(&now), None);
+    if answer != EINVAL {
+        eprintln!("FAIL: settimeofday with tv_sec=8277292036 answered {answer}, expected -22 (EINVAL)");
+        return Err(34);
+    }
+    put_u64(&mut now, 0, seconds);
+    let mut bad_zone = [0u8; 8];
+    put_u64(&mut bad_zone, 0, 901);
+    let answer = linux::settimeofday(Some(&now), Some(&bad_zone));
+    if answer != EINVAL {
+        eprintln!("FAIL: settimeofday with tz_minuteswest=901 answered {answer}, expected -22 (EINVAL)");
+        return Err(36);
+    }
+    put_u64(&mut bad_zone, 0, 0xFFFF_FFFF_FFFF_FC7B); // -901, sign-extended
+    let answer = linux::settimeofday(Some(&now), Some(&bad_zone));
+    if answer != EINVAL {
+        eprintln!("FAIL: settimeofday with tz_minuteswest=-901 answered {answer}, expected -22 (EINVAL)");
+        return Err(37);
+    }
+    println!("PASS: settimeofday refuses tv_usec 1000000, tv_sec 8277292036 and a zone past 900");
+
+    // The values just inside each bound must still reach the call, or a bound off by one
+    // would pass the checks above unnoticed. These do reach the kernel, so a privileged
+    // run skips them: they would move the clock by up to a second and set a real zone.
+    if privileged {
+        println!("SKIP: the in-range probes, which would move a privileged clock");
+        return Ok(());
+    }
     put_u64(&mut now, 8, 999_999);
     let answer = linux::settimeofday(Some(&now), None);
     if answer == EINVAL || answer == ENOSYS {
         eprintln!("FAIL: settimeofday with tv_usec=999999 answered {answer}, which the call should have reached");
         return Err(33);
     }
-    println!("PASS: settimeofday microseconds bounded (1000000 refused, 999999 reaches the call)");
+    put_u64(&mut now, 8, 0);
+    put_u64(&mut now, 0, 8_277_292_035);
+    let answer = linux::settimeofday(Some(&now), None);
+    if answer == EINVAL || answer == ENOSYS {
+        eprintln!("FAIL: settimeofday with tv_sec=8277292035 answered {answer}, which the call should have reached");
+        return Err(35);
+    }
+    put_u64(&mut now, 0, seconds);
+    put_u64(&mut bad_zone, 0, 900);
+    let answer = linux::settimeofday(Some(&now), Some(&bad_zone));
+    if answer == EINVAL || answer == ENOSYS {
+        eprintln!("FAIL: settimeofday with tz_minuteswest=900 answered {answer}, which the call should have reached");
+        return Err(38);
+    }
+    println!("PASS: each bound of settimeofday holds at the value just inside it");
     Ok(())
 }
 
@@ -230,39 +286,39 @@ fn check_clock_settime() -> Result<(), u8> {
         eprintln!("FAIL: clock_settime answered -38 (ENOSYS): the table has no row for it");
         return Err(41);
     }
-    if answer < 0 {
-        println!("PASS: clock_settime(0) refused with {answer}, which is not ENOSYS");
-    } else {
+    let answer_was_carried = answer >= 0;
+    if answer_was_carried {
         println!("PASS: clock_settime(0) carried through, the instant just read written back");
+    } else {
+        println!("PASS: clock_settime(0) refused with {answer}, which is not ENOSYS");
     }
     // Clocks 5, 6 and 7 are the three the table of `clock_gettime` moves, and 5
     // is the one that matters: it goes to Darwin's REALTIME, which is settable.
+    // Clocks 8 and 11, Linux's alarm and TAI, carry no `clock_set` either, so EINVAL
+    // is right for them too. Measured on Linux by @jsl for 1, 2, 4, 6, 7 and 11;
+    // read in `posix-timers.c` by @AlxcBTW for 8, which no one here has run.
     refuse_clock(1, &ts, 42)?;
     refuse_clock(5, &ts, 43)?;
     refuse_clock(6, &ts, 44)?;
     refuse_clock(7, &ts, 45)?;
-    // Linux's alarm clock, which a privileged program may set and which this
-    // port refuses, as it refuses it for `clock_gettime`. The reason therefore
-    // differs between the systems, and only the absence of a row is checked.
-    let answer = linux::clock_settime(8, Some(&ts));
-    if answer == ENOSYS {
-        eprintln!("FAIL: clock_settime(8) answered -38 (ENOSYS): no row in the table");
-        return Err(46);
-    }
-    if answer >= 0 {
-        eprintln!("FAIL: clock_settime(8) answered {answer}: it should not succeed here");
-        return Err(47);
-    }
-    println!("PASS: clock_settime(8) refused with {answer}");
-    // A null timespec. Linux answers EFAULT; libc on Darwin reads the timespec
-    // before it looks at the privilege, and only for clock 0, so without a guard
-    // this ends the program with signal 11 rather than answering anything.
+    refuse_clock(8, &ts, 46)?;
+    refuse_clock(11, &ts, 47)?;
+    // A null timespec with clock 0. Linux answers EFAULT; libc on Darwin reads the
+    // timespec before it looks at the privilege, so without a guard this ends the
+    // program with signal 11 rather than answering anything.
     let answer = linux::clock_settime(0, None);
     if answer != EFAULT {
         eprintln!("FAIL: clock_settime(0, NULL) answered {answer}, expected -14 (EFAULT)");
         return Err(48);
     }
-    println!("PASS: clock_settime(0, NULL) refused with EFAULT");
+    // And a null timespec with a clock that cannot be set: the clock has to be judged
+    // first, as Linux judges it, or this answers EFAULT where Linux answers EINVAL.
+    let answer = linux::clock_settime(5, None);
+    if answer != EINVAL {
+        eprintln!("FAIL: clock_settime(5, NULL) answered {answer}, expected -22 (EINVAL), not the null guard's EFAULT");
+        return Err(49);
+    }
+    println!("PASS: clock_settime refuses a null timespec with EFAULT, and clock 5 with EINVAL before it");
 
     // A nanosecond count of a billion. Linux checks the range before the privilege and
     // answers EINVAL; libc on Darwin divides by a thousand without looking, so the kernel
@@ -277,17 +333,45 @@ fn check_clock_settime() -> Result<(), u8> {
     let answer = linux::clock_settime(0, Some(&wide));
     if answer != EINVAL {
         eprintln!("FAIL: clock_settime(0, nsec=1000000000) answered {answer}, expected -22 (EINVAL)");
-        return Err(46);
+        return Err(52);
     }
-    // And the number just below it, which Linux accepts, must still reach the call: a bound
-    // off by one would refuse it here and the check above would stay green.
+    // The seconds have no upper bound on Darwin either, where Linux refuses from
+    // 8277292036 on. Refused before the call, so this never reaches the kernel.
+    put_u64(&mut wide, 8, 0);
+    put_u64(&mut wide, 0, 8_277_292_036);
+    let answer = linux::clock_settime(0, Some(&wide));
+    if answer != EINVAL {
+        eprintln!("FAIL: clock_settime(0, sec=8277292036) answered {answer}, expected -22 (EINVAL)");
+        return Err(50);
+    }
+    println!("PASS: clock_settime refuses nsec 1000000000 and sec 8277292036");
+
+    // The values just inside each bound must still reach the call, or a bound off by
+    // one would pass the checks above unnoticed. A privileged run skips them: they do
+    // reach the kernel and would move the clock by up to a second.
+    if answer_was_carried {
+        println!("SKIP: the in-range probes of clock_settime, which would move a privileged clock");
+        return Ok(());
+    }
+    let mut i: usize = 0;
+    while i < 8 {
+        wide[i] = ts[i];
+        i += 1;
+    }
     put_u64(&mut wide, 8, 999_999_999);
     let answer = linux::clock_settime(0, Some(&wide));
     if answer == EINVAL || answer == ENOSYS {
         eprintln!("FAIL: clock_settime(0, nsec=999999999) answered {answer}, which the call should have reached");
-        return Err(47);
+        return Err(53);
     }
-    println!("PASS: clock_settime nanoseconds bounded (1000000000 refused, 999999999 reaches the call)");
+    put_u64(&mut wide, 8, 0);
+    put_u64(&mut wide, 0, 8_277_292_035);
+    let answer = linux::clock_settime(0, Some(&wide));
+    if answer == EINVAL || answer == ENOSYS {
+        eprintln!("FAIL: clock_settime(0, sec=8277292035) answered {answer}, which the call should have reached");
+        return Err(51);
+    }
+    println!("PASS: each bound of clock_settime holds at the value just inside it");
     Ok(())
 }
 
@@ -298,21 +382,21 @@ fn check_times() -> Result<(), u8> {
     let answer = linux::times(&mut first);
     if answer == ENOSYS {
         eprintln!("FAIL: times answered -38 (ENOSYS): the table has no row for it");
-        return Err(50);
+        return Err(60);
     }
     // -1 is not an error here: since Linux 2.6 the reference point is set so the
     // count passes through (clock_t)-1 about 41 seconds after boot, and times()
     // returns no errno whose negation is 1.
     if answer < -1 {
         eprintln!("FAIL: times (answer={answer})");
-        return Err(51);
+        return Err(61);
     }
     // All thirty-two bytes have to be written: four fields of eight.
     let mut i: usize = 0;
     while i < 32 {
         if first[i] == 0xAA {
             eprintln!("FAIL: times left byte {i} as the poison 0xaa: struct tms is four fields of eight");
-            return Err(52);
+            return Err(62);
         }
         i += 1;
     }
@@ -322,7 +406,7 @@ fn check_times() -> Result<(), u8> {
     let again = linux::times(&mut second);
     if again < answer && answer != -1 {
         eprintln!("FAIL: times went back ({answer} then {again})");
-        return Err(53);
+        return Err(63);
     }
     println!("PASS: times (answer={answer} then {again}, thirty-two bytes written)");
     Ok(())
@@ -361,7 +445,7 @@ fn file_times(path: &[u8], code: u8) -> Result<(u64, u64, u64, u64), u8> {
 #[unconfined]
 fn check_utime() -> Result<(), u8> {
     let path = b"time_verify_utime\0";
-    make_file(path, 60)?;
+    make_file(path, 70)?;
     // struct utimbuf { time_t actime; time_t modtime; }, the same on both.
     let mut buf = [0u8; 16];
     put_u64(&mut buf, 0, 1_000_000_000);
@@ -370,24 +454,24 @@ fn check_utime() -> Result<(), u8> {
     if answer == ENOSYS {
         eprintln!("FAIL: utime answered -38 (ENOSYS): the table has no row for it");
         let _ = linux::unlink(path);
-        return Err(61);
+        return Err(71);
     }
     if answer != 0 {
         eprintln!("FAIL: utime (answer={answer})");
         let _ = linux::unlink(path);
-        return Err(62);
+        return Err(72);
     }
-    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 63)?;
+    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 73)?;
     let _ = linux::unlink(path);
     if atime != 1_000_000_000 || mtime != 1_100_000_000 {
         eprintln!("FAIL: utime set atime={atime} mtime={mtime}, expected 1000000000 and 1100000000");
-        return Err(64);
+        return Err(74);
     }
     // `utimbuf` carries whole seconds, so nothing may be left below them. Read
     // as microseconds, 1100000000 would be 1.1e12 nanoseconds and refused.
     if atime_ns != 0 || mtime_ns != 0 {
         eprintln!("FAIL: utime left atime_nsec={atime_ns} mtime_nsec={mtime_ns}, expected both zero");
-        return Err(65);
+        return Err(75);
     }
     println!("PASS: utime (atime={atime}, mtime={mtime}, nanoseconds zero)");
     Ok(())
@@ -396,7 +480,7 @@ fn check_utime() -> Result<(), u8> {
 #[unconfined]
 fn check_utimes() -> Result<(), u8> {
     let path = b"time_verify_utimes\0";
-    make_file(path, 70)?;
+    make_file(path, 80)?;
     // struct timeval[2] in Linux's shape: four eight-byte numbers. The
     // microseconds are deliberately not round, since they are multiplied by a
     // thousand on the way to `utimensat` and the seconds would not show it.
@@ -409,46 +493,62 @@ fn check_utimes() -> Result<(), u8> {
     if answer == ENOSYS {
         eprintln!("FAIL: utimes answered -38 (ENOSYS): the table has no row for it");
         let _ = linux::unlink(path);
-        return Err(71);
+        return Err(81);
     }
     if answer != 0 {
         eprintln!("FAIL: utimes (answer={answer})");
         let _ = linux::unlink(path);
-        return Err(72);
+        return Err(82);
     }
-    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 73)?;
+    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 83)?;
     let _ = linux::unlink(path);
     if atime != 1_200_000_000 || mtime != 1_300_000_000 {
         eprintln!("FAIL: utimes set atime={atime} mtime={mtime}, expected 1200000000 and 1300000000");
-        return Err(74);
+        return Err(84);
     }
     if atime_ns != 123_456_000 || mtime_ns != 654_321_000 {
         eprintln!("FAIL: utimes set atime_nsec={atime_ns} mtime_nsec={mtime_ns}, expected 123456000 \
                    and 654321000: the microseconds were not multiplied by a thousand");
-        return Err(75);
+        return Err(85);
     }
     println!("PASS: utimes (atime={atime}.{atime_ns:09}, mtime={mtime}.{mtime_ns:09})");
 
-    // A microsecond count of a million or more. Linux refuses it with EINVAL and
-    // leaves the file alone; Darwin's `utimensat` carries a nanosecond count above
-    // a billion into the seconds instead, so without a guard this would move the
-    // time forward by two seconds and answer success.
-    make_file(path, 76)?;
-    put_u64(&mut times, 8, 2_000_000);
-    let answer = linux::utimes(path, Some(&times));
-    let _ = linux::unlink(path);
-    if answer != EINVAL {
-        eprintln!("FAIL: utimes with tv_usec=2000000 answered {answer}, expected -22 (EINVAL)");
-        return Err(77);
+    // A microsecond count of a million or more, at either of the two timevals. Linux
+    // refuses it with EINVAL and leaves the file alone; Darwin's `utimensat` carries a
+    // nanosecond count above a billion into the seconds instead, so without a guard this
+    // would move the time forward by two seconds and answer success. Both entries are
+    // tried: one bound can be taken out while the other still answers for it.
+    let mut at: usize = 8;
+    while at < 32 {
+        make_file(path, 86)?;
+        put_u64(&mut times, 0, 1_200_000_000);
+        put_u64(&mut times, 8, 123_456);
+        put_u64(&mut times, 16, 1_300_000_000);
+        put_u64(&mut times, 24, 654_321);
+        put_u64(&mut times, at, 2_000_000);
+        let answer = linux::utimes(path, Some(&times));
+        if answer != EINVAL {
+            let _ = linux::unlink(path);
+            eprintln!("FAIL: utimes with tv_usec=2000000 at offset {at} answered {answer}, expected -22 (EINVAL)");
+            return Err(87);
+        }
+        // Refused means untouched: the access time must not be the one asked for.
+        let (atime, _, _, _) = file_times(path, 88)?;
+        let _ = linux::unlink(path);
+        if atime == 1_200_000_000 {
+            eprintln!("FAIL: utimes refused tv_usec=2000000 at offset {at} but set atime anyway");
+            return Err(89);
+        }
+        at += 16;
     }
-    println!("PASS: utimes with tv_usec=2000000 refused with EINVAL");
+    println!("PASS: utimes refuses tv_usec=2000000 at offsets 8 and 24, and leaves the file alone");
     Ok(())
 }
 
 #[unconfined]
 fn check_futimesat() -> Result<(), u8> {
     let path = b"time_verify_futimesat\0";
-    make_file(path, 80)?;
+    make_file(path, 90)?;
     let mut times = [0u8; 32];
     put_u64(&mut times, 0, 1_400_000_000);
     put_u64(&mut times, 8, 500_000);
@@ -461,25 +561,52 @@ fn check_futimesat() -> Result<(), u8> {
     if answer == ENOSYS {
         eprintln!("FAIL: futimesat answered -38 (ENOSYS): the table has no row for it");
         let _ = linux::unlink(path);
-        return Err(81);
+        return Err(91);
     }
     if answer != 0 {
         eprintln!("FAIL: futimesat (answer={answer})");
         let _ = linux::unlink(path);
-        return Err(82);
+        return Err(92);
     }
-    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 83)?;
+    let (atime, atime_ns, mtime, mtime_ns) = file_times(path, 93)?;
     let _ = linux::unlink(path);
     if atime != 1_400_000_000 || mtime != 1_500_000_000 {
         eprintln!("FAIL: futimesat set atime={atime} mtime={mtime}, expected 1400000000 and 1500000000");
-        return Err(84);
+        return Err(94);
     }
     if atime_ns != 500_000_000 || mtime_ns != 250_000_000 {
         eprintln!("FAIL: futimesat set atime_nsec={atime_ns} mtime_nsec={mtime_ns}, expected \
                    500000000 and 250000000: the microseconds were not multiplied by a thousand");
-        return Err(85);
+        return Err(95);
     }
     println!("PASS: futimesat through AT_FDCWD (atime={atime}.{atime_ns:09}, mtime={mtime}.{mtime_ns:09})");
+
+    // The same bound, at either timeval. Nothing else covers these two: the unit test only
+    // looks for the thousandfold, so both of `futimesat`'s refusals could be taken out and
+    // every other check here would stay green.
+    let mut at: usize = 8;
+    while at < 32 {
+        make_file(path, 96)?;
+        put_u64(&mut times, 0, 1_400_000_000);
+        put_u64(&mut times, 8, 500_000);
+        put_u64(&mut times, 16, 1_500_000_000);
+        put_u64(&mut times, 24, 250_000);
+        put_u64(&mut times, at, 2_000_000);
+        let answer = linux::futimesat(AT_FDCWD, path, Some(&times));
+        if answer != EINVAL {
+            let _ = linux::unlink(path);
+            eprintln!("FAIL: futimesat with tv_usec=2000000 at offset {at} answered {answer}, expected -22 (EINVAL)");
+            return Err(97);
+        }
+        let (atime, _, _, _) = file_times(path, 98)?;
+        let _ = linux::unlink(path);
+        if atime == 1_400_000_000 {
+            eprintln!("FAIL: futimesat refused tv_usec=2000000 at offset {at} but set atime anyway");
+            return Err(99);
+        }
+        at += 16;
+    }
+    println!("PASS: futimesat refuses tv_usec=2000000 at offsets 8 and 24, and leaves the file alone");
     Ok(())
 }
 
