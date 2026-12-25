@@ -1879,9 +1879,14 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             // million, it has no upper bound on the seconds where Linux refuses from 8277292036 on,
             // and it does not hold `tz_minuteswest` to -900..900 as Linux does; the kernel
             // normalises what it is given instead, so a privileged program would set a time or a
-            // zone that Linux refuses outright. Measured unprivileged: this port answered EPERM
-            // where Linux, which checks the ranges before the privilege, answers EINVAL. A null
-            // timeval or timezone is left to the call, which both systems accept.
+            // zone that Linux refuses outright. Measured unprivileged, before these guards: this
+            // port answered EPERM for all three, Darwin having taken the range and then refused on
+            // the privilege. Linux answers EINVAL for the two number ranges, which it checks before
+            // it looks at the privilege. The zone it checks after, in `do_sys_settimeofday64`, so
+            // an unprivileged caller gets EPERM there where this answers EINVAL. That cannot be
+            // helped without knowing the privilege, and it errs on the safe side: the call is
+            // refused either way, and a run that passes the privilege check reaches Linux's own
+            // range check. A null timeval or timezone is left to the call, which both accept.
             let wide = b.new_label();
             refuse_wide_fraction(&mut b, X0, 1, 1_000_000, wide);
             refuse_wide_fraction(&mut b, X0, 0, 8_277_292_036, wide);

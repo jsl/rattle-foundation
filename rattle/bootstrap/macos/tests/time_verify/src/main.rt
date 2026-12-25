@@ -621,6 +621,8 @@ fn check_futimesat() -> Result<(), u8> {
 
 /// The three calls that take an optional `timeval[2]` or `utimbuf` read it as "now"
 /// when it is absent, and `settimeofday` takes an absent time as a no-op on Linux.
+/// Each file's stamps are first put thirty years in the past, so that finding them at
+/// the current second afterwards says the call moved them.
 /// Nothing above reaches any of those paths: every call there passes a buffer. The
 /// routines branch past the conversion and past the bounds when the pointer is null,
 /// and without that branch they would read from address zero, so this is also what
@@ -635,10 +637,29 @@ fn check_now_path() -> Result<(), u8> {
     }
     let now = get_u64(&ts, 0);
 
+    // The stamps have to start far from now, or what follows proves nothing: `make_file` has
+    // just created the file, so both are already the current second, and a call that answered
+    // 0 and changed nothing would pass. Setting them with `utime` is checked for having
+    // worked, so a silent failure there cannot be read as the call under test succeeding.
+    let mut old = [0u8; 16];
+    put_u64(&mut old, 0, 1_000_000_000);
+    put_u64(&mut old, 8, 1_000_000_000);
+
     // `utime`, `utimes` and `futimesat`, each with no times at all.
     let mut which: u32 = 0;
     while which < 3 {
         make_file(path, 101)?;
+        if linux::utime(path, Some(&old)) != 0 {
+            let _ = linux::unlink(path);
+            eprintln!("FAIL: the now path could not put the stamps in the past");
+            return Err(106);
+        }
+        let (was, _, _, _) = file_times(path, 107)?;
+        if was != 1_000_000_000 {
+            let _ = linux::unlink(path);
+            eprintln!("FAIL: the now path set atime={was}, expected the old 1000000000");
+            return Err(108);
+        }
         let answer = if which == 0 {
             linux::utime(path, None)
         } else if which == 1 {
