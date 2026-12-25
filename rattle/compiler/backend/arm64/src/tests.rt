@@ -11,8 +11,8 @@ use crate::emit::{Home, atomic_width, compile_function, place_homes, read_varian
 use crate::arm64::{
     BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X13, X15, X16, X17, X19, X20,
     XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel, ldp_off,
-    ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movz, stp_off, stp_pre, str_uoff, sub_imm, sub_reg, sub_sp_reg, sxt,
-    uxt,
+    ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movz, orr_reg, stp_off, stp_pre, str_uoff, sub_imm, sub_reg,
+    sub_sp_reg, sxt, uxt,
 };
 use crate::buf::{
     CodeBuf, FixupKind, IMPORT_POINTER, ItemKey, KIND_FOREIGN_ADAPTER, KIND_FUNCTION, KIND_RUNTIME, KIND_STATIC,
@@ -25,7 +25,7 @@ use crate::darwin::{
 use crate::linux_runtime::emit_spawn_dynamic;
 use crate::runtime::{
     emit_create_locals_key, emit_export_trampoline, emit_foreign_adapter, emit_forget_locals, emit_import_pointer,
-    emit_limit, emit_limit_in_stack, emit_syscall, foreign_adapter_frame, MOVED_BYTES,
+    emit_limit, emit_limit_in_stack, emit_offer_limit, emit_syscall, emit_take_limit, foreign_adapter_frame, MOVED_BYTES,
 };
 use crate::incremental::{Arm64Incremental, encode_plain_stub, encode_runtime_buf};
 use crate::macho::{build_fixups, build_import_pages, refuse_imports};
@@ -558,8 +558,8 @@ fn a_crossing_with_another_mark_is_none() {
     assert!(import(&[INT], &[4]).is_none());
 }
 
-/// Runs the few instructions that a stack check, a stack limit and `read_variant` are made of, up to the first that is another one
-/// or the end of the code.
+/// Runs the few instructions that a stack check, a stack limit, its offer and `read_variant` are made of, up to the first
+/// that is another one or the end of the code.
 /// `x` holds the registers, and SP is the last. Gives where it stopped.
 fn run(words: &[u32], x: &mut [u64; 32]) -> usize {
     let mut pc = 0;
@@ -589,6 +589,9 @@ fn run(words: &[u32], x: &mut [u64; 32]) -> usize {
         } else if word & 0xffe0_ffe0 == mov_reg(0, 0) {
             assert!(d != 31 && m != 31);
             x[d] = x[m];
+        } else if word & 0xffe0_fc00 == orr_reg(0, 0, 0) {
+            assert!(d != 31 && n != 31 && m != 31);
+            x[d] = x[n] | x[m];
         } else if word & 0xffff_fc00 == lsr_imm(0, 0, 2) {
             x[d] = x[n] >> 2;
         } else if word & 0xffc0_0000 == add_imm(0, 0, 0) {
@@ -769,6 +772,30 @@ fn limit_in_stack(end: u64, size: u64, fp: u64, sp: u64) -> u64 {
     x[SP as usize] = sp;
     assert_eq!(run(&code.words, &mut x), code.words.len());
     x[LIMIT_REG as usize]
+}
+
+/// A callback asks for the limit if SP, the offer or `LIMIT_REG` isn't as it was when the offer was made.
+#[test]
+fn an_offer_of_the_limit_holds_only_for_that_limit_and_that_sp() {
+    let (mut offer, mut take) = (CodeBuf::new(), CodeBuf::new());
+    emit_offer_limit(&mut offer);
+    emit_take_limit(&mut take);
+    let (sp, limit) = (0x1_6d10_0000, 0x1_6d02_0000);
+    let is_taken = |changed: u32, by: u64| {
+        let mut x = [0; 32];
+        x[SP as usize] = sp;
+        x[LIMIT_REG as usize] = limit;
+        assert_eq!(run(&offer.words, &mut x), offer.words.len());
+        x[changed as usize] = x[changed as usize].wrapping_add(by);
+        assert_eq!(run(&take.words, &mut x), take.words.len());
+        x[X9 as usize] == 0
+    };
+    assert!(is_taken(X0, 1));
+    for register in [SP, LIMIT_REG, X16, X17] {
+        for by in [1, 16, 1 << 32, 1 << 63, limit.wrapping_neg(), sp.wrapping_neg()] {
+            assert!(!is_taken(register, by));
+        }
+    }
 }
 
 /// The limit has a bound that doesn't depend on what libpthread says: it is never lower than 384 KiB below SP. 16 KiB is
@@ -1682,8 +1709,8 @@ fn a_call_of_a_pointer_calls_its_first_argument() {
     let b = adapter_of(CALL_OF_POINTER, &[WORD, WORD]).unwrap();
     assert!(!has_word(&b, blr(X16)) && !names_imports(&b));
     // The callee finds the offer of the limit just before the call, and it is gone after it.
-    let around = [mov_sp(X17, SP), blr(X9), movz(X17, 0, 0)];
-    assert!(b.words.windows(3).any(|words| words == around));
+    let around = [add_reg(X16, X16, LIMIT_REG), mov_sp(X17, SP), blr(X9), movz(X17, 0, 0)];
+    assert!(b.words.windows(4).any(|words| words == around));
     let import = adapter_of(IMPORT, &[WORD]).unwrap();
     assert!(has_word(&import, blr(X16)) && names_imports(&import));
 }

@@ -21,6 +21,7 @@ unsafe extern "C" {
     safe fn call_here(function: Word, argument: u64) -> u64;
     safe fn jump_to(function: Word, argument: u64) -> u64;
     safe fn pointer_to_jump_to() -> Caller;
+    safe fn pointer_to_call_and_exit() -> Caller;
     safe fn stack_left() -> u64;
     safe fn limit() -> u64;
     safe fn is_right(limit: u64) -> u64;
@@ -324,6 +325,9 @@ fn main() -> ExitCode {
     let Some(what) = arguments.next() else {
         return ExitCode::from(check_limits() as u8);
     };
+    if what == "exits" {
+        pointer_to_call_and_exit()(has_limit, 42);
+    }
     if what == "border" {
         let on_main = border(nothing, 1);
         let on_thread = thread::spawn(|| border(nothing, 1)).join();

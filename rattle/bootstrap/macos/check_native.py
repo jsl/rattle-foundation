@@ -479,7 +479,8 @@ def check_callback_stack(compiler, folder, args):
     sp.run(['cc', '-O1', '-dynamiclib', '-install_name', callers, '-o', callers, TESTS / 'callback_stack/callers.c'],
            check=True, timeout=60)
     binary = build_with_library(compiler, folder, args, 'callback_stack', '--image', callers)
-    cases = [([], 42), (['border'], 42)]
+    # C that calls back and never returns can have changed the limit's register.
+    cases = [([], 42), (['exits'], 42), (['border'], 42)]
     cases += [(['large', place], 42) for place in ('main', 'thread', 'default')]
     # A callback has 384 KiB at most, copies of arguments for C included.
     cases += [(['larger', place], OVERFLOWED) for place in ('main', 'thread')]

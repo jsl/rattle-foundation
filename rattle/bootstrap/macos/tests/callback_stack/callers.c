@@ -43,6 +43,15 @@ __attribute__((naked)) uint64_t jump_to(Word function, uint64_t argument) {
 // C's own pointer to it. The program's leads through code of the program, which changes x16 and x17.
 uint64_t (*pointer_to_jump_to(void))(Word, uint64_t) { return jump_to; }
 
+// Calls `function` with another x28, and never returns. So it has nothing to keep, and SP, x16 and x17 are as the
+// program left them here too.
+__attribute__((naked)) static uint64_t call_and_exit(Word function, uint64_t argument) {
+  __asm__("mov x28, #0\n mov x2, x0\n mov x0, x1\n blr x2\n b __exit");
+}
+
+// C's own pointer again.
+uint64_t (*pointer_to_call_and_exit(void))(Word, uint64_t) { return call_and_exit; }
+
 static uintptr_t stack_end(void) {
   pthread_t self = pthread_self();
   return (uintptr_t)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);

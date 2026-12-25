@@ -3080,24 +3080,26 @@ pub fn emit_create_locals_key(b: &mut CodeBuf, is_linux: bool) {
     emit_note_locals(b, is_linux);
 }
 
-/// What X16 holds in a call through an `extern "C" fn` pointer that Rattle makes. It is no address.
+/// X16 holds this plus `LIMIT_REG` in a call through an `extern "C" fn` pointer that Rattle makes.
 const LIMIT_OFFERED: u64 = 0xB5C3_94D2_6E1F_A87B;
 
-/// Says that `LIMIT_REG` is this thread's stack limit, just before a call through a pointer: X16 has the constant, and
-/// X17 has SP. If the pointer is to one of the program's own functions, `emit_take_limit` finds them there.
+/// Says that `LIMIT_REG` is this thread's stack limit, just before a call through a pointer: X16 has it, with the constant
+/// added, and X17 has SP. If the pointer is to one of the program's own functions, `emit_take_limit` finds them there.
 ///
-/// It can't take C's call for one of these. C that called us from here would have a lower SP, since it needs to keep its
-/// return address. If it jumps to us instead, as its last act, it has given `LIMIT_REG` back first.
-fn emit_offer_limit(b: &mut CodeBuf) {
+/// C can also call us with both of these still there. The numbers of SP and of `LIMIT_REG` are then those of the offer,
+/// or the offer isn't taken. That the memory at SP is still the same stack doesn't follow from this.
+pub(crate) fn emit_offer_limit(b: &mut CodeBuf) {
     b.load_imm(X16, LIMIT_OFFERED);
+    b.emit(add_reg(X16, X16, LIMIT_REG));
     b.emit(mov_sp(X17, SP));
 }
 
 /// Sets X9 to zero if the caller has offered its limit. It has to be first, and changes only X9 and X10.
-fn emit_take_limit(b: &mut CodeBuf) {
+pub(crate) fn emit_take_limit(b: &mut CodeBuf) {
     b.emit(mov_sp(X9, SP));
     b.emit(sub_reg(X9, X9, X17));
     b.load_imm(X10, LIMIT_OFFERED);
+    b.emit(add_reg(X10, X10, LIMIT_REG));
     b.emit(sub_reg(X10, X10, X16));
     b.emit(orr_reg(X9, X9, X10));
 }
