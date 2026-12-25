@@ -249,7 +249,16 @@ fn check_settimeofday() -> Result<(), u8> {
         eprintln!("FAIL: settimeofday with tz_minuteswest=900 answered {answer}, which the call should have reached");
         return Err(38);
     }
-    println!("PASS: each bound of settimeofday holds at the value just inside it");
+    // And the lower end of the zone, which is what makes the sign extension matter:
+    // read without it, -900 is a very large positive and would be refused here, while
+    // -901 would still be refused and 900 would still pass, so nothing else notices.
+    put_u64(&mut bad_zone, 0, 0xFFFF_FFFF_FFFF_FC7C); // -900, sign-extended
+    let answer = linux::settimeofday(Some(&now), Some(&bad_zone));
+    if answer == EINVAL || answer == ENOSYS {
+        eprintln!("FAIL: settimeofday with tz_minuteswest=-900 answered {answer}, which the call should have reached: the zone is not widened with sign");
+        return Err(39);
+    }
+    println!("PASS: each bound of settimeofday holds at the value just inside it, at both ends");
     Ok(())
 }
 
@@ -610,6 +619,64 @@ fn check_futimesat() -> Result<(), u8> {
     Ok(())
 }
 
+/// The three calls that take an optional `timeval[2]` or `utimbuf` read it as "now"
+/// when it is absent, and `settimeofday` takes an absent time as a no-op on Linux.
+/// Nothing above reaches any of those paths: every call there passes a buffer. The
+/// routines branch past the conversion and past the bounds when the pointer is null,
+/// and without that branch they would read from address zero, so this is also what
+/// keeps the guards from faulting on a legitimate call.
+#[unconfined]
+fn check_now_path() -> Result<(), u8> {
+    let path = b"time_verify_now.tmp\0";
+    let mut ts = [0u8; 16];
+    if linux::clock_gettime(0, &mut ts) != 0 {
+        eprintln!("FAIL: the now path (clock_gettime)");
+        return Err(100);
+    }
+    let now = get_u64(&ts, 0);
+
+    // `utime`, `utimes` and `futimesat`, each with no times at all.
+    let mut which: u32 = 0;
+    while which < 3 {
+        make_file(path, 101)?;
+        let answer = if which == 0 {
+            linux::utime(path, None)
+        } else if which == 1 {
+            linux::utimes(path, None)
+        } else {
+            linux::futimesat(AT_FDCWD, path, None)
+        };
+        if answer != 0 {
+            let _ = linux::unlink(path);
+            eprintln!("FAIL: call {which} with no times answered {answer}, expected 0");
+            return Err(102);
+        }
+        let (atime, _, mtime, _) = file_times(path, 103)?;
+        let _ = linux::unlink(path);
+        // "Now" is the instant just read, give or take the few seconds this takes.
+        let adrift = if atime > now { atime - now } else { now - atime };
+        let mdrift = if mtime > now { mtime - now } else { now - mtime };
+        if adrift > 5 || mdrift > 5 {
+            eprintln!("FAIL: call {which} with no times set atime={atime} mtime={mtime}, \
+                       which is not the current {now}");
+            return Err(104);
+        }
+        which += 1;
+    }
+    println!("PASS: utime, utimes and futimesat with no times set both stamps to now");
+
+    // `settimeofday` with no time at all. Linux takes it as a no-op and answers 0;
+    // unprivileged on Darwin the call is refused. Either is right. What is wrong is a
+    // routine that reads through the null pointer, or no row in the table.
+    let answer = linux::settimeofday(None, None);
+    if answer == ENOSYS {
+        eprintln!("FAIL: settimeofday(NULL, NULL) answered -38 (ENOSYS)");
+        return Err(105);
+    }
+    println!("PASS: settimeofday with no time answered {answer}, without reading through the pointer");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 
 #[unconfined]
@@ -636,6 +703,9 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_futimesat() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_now_path() {
         return ExitCode::from(code);
     }
     println!("time_verify ok");
