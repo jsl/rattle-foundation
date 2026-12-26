@@ -1643,6 +1643,7 @@ files:
   - {"path": "rattle/compiler/backend/codegen/quick/tests/fetches/BUILD.bazel", "change": "edited", "why": "`corpus_sample` exports the folder that another package reads by path"}
   - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "Tell the workers the library names (#616); Run on macOS without `JOBS` (#616)"}
   - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "Run on macOS, which has no `sched_getaffinity` (#616)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports"}
   - {"path": "antt/bench/measure.sh", "change": "edited", "why": "measure.sh passes file names as arguments, never as shell text"}
   - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "A work item of `each` is an argument, never shell text, and stage0 checks crate names"}
   - {"path": "antt/tools/agda2antt/src/tree.rs", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
