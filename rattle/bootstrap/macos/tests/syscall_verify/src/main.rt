@@ -11,6 +11,10 @@
 //! - `clock_gettime` with other clocks, `kill` with signals that Darwin numbers differently, and `nanosleep` with a
 //!   time that is refused: the numbers of the table in `rattle/bootstrap/macos/README.md`.
 //!
+//! - `utimensat`      — `AT_EMPTY_PATH` beside a pathname and beside an empty one, two `UTIME_OMIT`s, the flag bits
+//!   Linux refuses, and the
+//!   nanosecond counts it refuses. Darwin checks none of these, so the arm has to.
+//!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
 //! at 0.  Darwin has SEEK_DATA=4 and SEEK_HOLE=3 (Linux: 3 and 4).  If the
@@ -248,6 +252,456 @@ fn check_sleep() -> Result<(), u8> {
 
 // ---------------------------------------------------------------------------
 
+const AT_FDCWD: u32 = 0xFFFF_FF9C;
+const AT_EMPTY_PATH: u32 = 0x1000;
+const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+const UTIME_NOW: u64 = 0x3FFF_FFFF;
+const UTIME_OMIT: u64 = 0x3FFF_FFFE;
+const EINVAL: isize = -22;
+const ENOENT: isize = -2;
+const STAT_SIZE: usize = 144;
+const ST_MTIME: usize = 88;
+const ST_MTIME_NSEC: usize = 96;
+/// 1 January 1980, far from any clock this test could read.
+const LONG_AGO: u64 = 315_532_800;
+
+fn get_u64(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3],
+                        bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]])
+}
+
+fn put_u64(bytes: &mut [u8], at: usize, value: u64) {
+    let eight = value.to_le_bytes();
+    let mut i: usize = 0;
+    while i < 8 {
+        bytes[at + i] = eight[i];
+        i += 1;
+    }
+}
+
+/// Two timespecs, as `utimensat` takes them.
+fn two_times(a_sec: u64, a_nsec: u64, m_sec: u64, m_nsec: u64) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    put_u64(&mut out, 0, a_sec);
+    put_u64(&mut out, 8, a_nsec);
+    put_u64(&mut out, 16, m_sec);
+    put_u64(&mut out, 24, m_nsec);
+    out
+}
+
+#[unconfined]
+fn mtime_of(path: &[u8], code: u8) -> Result<(u64, u64), u8> {
+    let mut buffer = [0u8; STAT_SIZE];
+    let answer = linux::stat(path, &mut buffer);
+    if answer != 0 {
+        eprintln!("FAIL: stat of {path:?} answered {answer}");
+        return Err(code);
+    }
+    Ok((get_u64(&buffer, ST_MTIME), get_u64(&buffer, ST_MTIME_NSEC)))
+}
+
+/// A new file whose stamps stand in 1980, and the standing is checked. Without that check an
+/// `utimensat` that answered 0 and did nothing would read as one that had set the time.
+///
+/// `utimensat` by path is what puts the stamp, for want of anything else that can: `utime`,
+/// `utimes` and `futimesat` have no row in the table. It is a different route through the arm
+/// from the ones the checks below take, and `stat` says whether it worked.
+#[unconfined]
+fn made_long_ago(path: &[u8], code: u8) -> Result<(), u8> {
+    let _ = linux::unlink(path);
+    let fd = linux::open(path, O_RW_CE, 0o600);
+    if fd < 0 {
+        eprintln!("FAIL: could not make {path:?} (open answered {fd})");
+        return Err(code);
+    }
+    let _ = unsafe { linux::close(fd as u32) };
+    let times = two_times(LONG_AGO, 0, LONG_AGO, 0);
+    let answer = linux::utimensat(AT_FDCWD, path, Some(&times), 0);
+    if answer != 0 {
+        eprintln!("FAIL: could not stamp {path:?} (utimensat answered {answer})");
+        return Err(code);
+    }
+    let (sec, nsec) = mtime_of(path, code)?;
+    if (sec, nsec) != (LONG_AGO, 0) {
+        eprintln!("FAIL: {path:?} should stand in 1980, stat says {sec}.{nsec:09}");
+        return Err(code);
+    }
+    Ok(())
+}
+
+/// `AT_EMPTY_PATH` beside a pathname that is not empty. Linux resolves the pathname: the flag
+/// only lets an empty one through, and never turns the call into one on the descriptor. A port
+/// that branches on the flag stamps the directory and answers 0, which is the wrong file and no
+/// error at all.
+#[unconfined]
+fn check_utimensat_path() -> Result<(), u8> {
+    let dir = b"utimensat_dir\0";
+    let inside = b"utimensat_dir/target\0";
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    if linux::mkdir(dir, 0o700) != 0 {
+        eprintln!("FAIL: could not make {dir:?}");
+        return Err(70);
+    }
+    made_long_ago(inside, 70)?;
+    // The directory's own stamp moved when the file was made, so put it back.
+    let old = two_times(LONG_AGO, 0, LONG_AGO, 0);
+    if linux::utimensat(AT_FDCWD, dir, Some(&old), 0) != 0 {
+        eprintln!("FAIL: could not stamp {dir:?}");
+        return Err(70);
+    }
+    // Checked, so that a setting that failed in silence cannot read below as the directory
+    // having been stamped by the call this is here to watch.
+    let (standing, _) = mtime_of(dir, 70)?;
+    if standing != LONG_AGO {
+        eprintln!("FAIL: {dir:?} should stand in 1980, stat says {standing}");
+        return Err(70);
+    }
+    let fd = linux::open(dir, 0, 0);
+    if fd < 0 {
+        eprintln!("FAIL: could not open {dir:?} (answered {fd})");
+        return Err(70);
+    }
+    let fresh = two_times(1_234_567_890, 0, 1_234_567_890, 0);
+    let answer = linux::utimensat(fd as u32, b"target\0", Some(&fresh), AT_EMPTY_PATH);
+    let _ = unsafe { linux::close(fd as u32) };
+    if answer != 0 {
+        eprintln!("FAIL: utimensat with AT_EMPTY_PATH and a pathname (answer={answer})");
+        return Err(71);
+    }
+    let (on_file, _) = mtime_of(inside, 71)?;
+    let (on_dir, _) = mtime_of(dir, 71)?;
+    if on_file != 1_234_567_890 {
+        eprintln!("FAIL: the pathname was not stamped, its mtime is {on_file}");
+        return Err(72);
+    }
+    if on_dir != LONG_AGO {
+        eprintln!("FAIL: the directory was stamped as well, its mtime is {on_dir}");
+        return Err(73);
+    }
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    println!("PASS: utimensat with AT_EMPTY_PATH stamps the pathname, not the descriptor");
+    Ok(())
+}
+
+/// A pathname with nothing in it, beside `AT_EMPTY_PATH`. Linux starts the walk at the
+/// descriptor's own file and stops there, the guard that would answer `ENOTDIR` being
+/// conditioned on the name not being empty, so the descriptor's file is what gets stamped —
+/// a non-directory included. This is the other half of the branch above: a port that reads the
+/// flag alone gets this one right and the pathname wrong, and a port that reads only a null
+/// pathname gets this one wrong.
+#[unconfined]
+fn check_utimensat_empty() -> Result<(), u8> {
+    let file = b"utimensat_empty\0";
+    made_long_ago(file, 91)?;
+    let fd = linux::open(file, 0, 0);
+    if fd < 0 {
+        eprintln!("FAIL: could not open {file:?} (answered {fd})");
+        return Err(91);
+    }
+    let fresh = two_times(1_234_567_890, 0, 1_234_567_890, 0);
+    let answer = linux::utimensat(fd as u32, b"\0", Some(&fresh), AT_EMPTY_PATH);
+    let _ = unsafe { linux::close(fd as u32) };
+    if answer != 0 {
+        eprintln!("FAIL: an empty pathname with AT_EMPTY_PATH (answer={answer})");
+        return Err(92);
+    }
+    let (sec, _) = mtime_of(file, 92)?;
+    if sec != 1_234_567_890 {
+        eprintln!("FAIL: the descriptor's own file was not stamped, its mtime is {sec}");
+        return Err(93);
+    }
+    // And without the flag it must not. Linux answers ENOENT, raised in `do_getname` before the
+    // descriptor is read at all, so the number is checked and not merely the failure: Darwin
+    // would say ENOTDIR for this descriptor, and EBADF for a closed one, and neither is -2.
+    made_long_ago(file, 94)?;
+    let fd = linux::open(file, 0, 0);
+    if fd < 0 {
+        eprintln!("FAIL: could not reopen {file:?} (answered {fd})");
+        return Err(94);
+    }
+    let answer = linux::utimensat(fd as u32, b"\0", Some(&fresh), 0);
+    let _ = unsafe { linux::close(fd as u32) };
+    if answer != ENOENT {
+        eprintln!("FAIL: an empty pathname with no AT_EMPTY_PATH answered {answer}, wanted -2");
+        return Err(94);
+    }
+    let (sec, _) = mtime_of(file, 94)?;
+    if sec != LONG_AGO {
+        eprintln!("FAIL: an empty pathname with no AT_EMPTY_PATH stamped the file anyway");
+        return Err(95);
+    }
+    // And the proof that the check really does come before the descriptor is read: a number that
+    // was never opened answers the same -2. Linux raises ENOENT in `do_getname`, before the
+    // descriptor is looked at at all, so EBADF never gets its turn. Darwin, left alone, says
+    // EBADF here. 999 is used rather than a descriptor just closed, because a closed number is
+    // free for the next open to take, and a test that passes because the number happened to be
+    // free is a test that would pass for the wrong reason.
+    //
+    // This assertion has no negative control of its own, and that is said rather than left to be
+    // assumed: it rides the same two instructions as the one above, which goes red first, so
+    // breaking either of them is reported under the code above and never under this one. What it
+    // guards is a later reordering that would put the descriptor's validity before the empty
+    // name -- a change that would leave the assertion above green and only this one red.
+    let answer = linux::utimensat(999, b"\0", Some(&fresh), 0);
+    if answer != ENOENT {
+        eprintln!("FAIL: an empty pathname on a descriptor that is not open answered {answer}, wanted -2");
+        return Err(96);
+    }
+    let _ = linux::unlink(file);
+    println!("PASS: utimensat with an empty pathname stamps the descriptor's own file, and only with the flag");
+    Ok(())
+}
+
+/// Two `UTIME_OMIT`s answer 0 before anything else is read. Linux says so in the call itself,
+/// above the flags, the descriptor and the path: a path that is not there answers 0, and so does
+/// one with every flag bit set.
+/// The working directory, reached by an empty pathname beside AT_FDCWD. Linux walks no component
+/// and stamps `fs->pwd`; this port has no way to say that to Darwin, whose `namei` refuses an empty
+/// name, so it spells the directory `.` instead -- which is what this tree's Windows port does for
+/// the same call. The answer alone proves nothing here: a call that did nothing and returned 0 would
+/// look the same, so the directory is put thirty years back first, that is checked, and only then is
+/// the stamp read again.
+#[unconfined]
+fn check_utimensat_here() -> Result<(), u8> {
+    let here = b".\0";
+    let old = two_times(LONG_AGO, 0, LONG_AGO, 0);
+    if linux::utimensat(AT_FDCWD, here, Some(&old), 0) != 0 {
+        eprintln!("FAIL: could not put the working directory back to 1980");
+        return Err(60);
+    }
+    let (standing, _) = mtime_of(here, 60)?;
+    if standing != LONG_AGO {
+        eprintln!("FAIL: the working directory did not take 1980, it reads {standing}");
+        return Err(60);
+    }
+    let fresh = two_times(1_234_567_890, 0, 1_234_567_890, 0);
+    let answer = linux::utimensat(AT_FDCWD, b"\0", Some(&fresh), AT_EMPTY_PATH);
+    if answer != 0 {
+        eprintln!("FAIL: an empty pathname beside AT_FDCWD answered {answer}, wanted 0");
+        return Err(61);
+    }
+    let (sec, _) = mtime_of(here, 61)?;
+    if sec != 1_234_567_890 {
+        eprintln!("FAIL: the working directory was not stamped, its mtime is {sec}");
+        return Err(62);
+    }
+    // And without the flag the same call is a name that is not there, which Darwin and Linux both
+    // refuse. Only that it refuses and leaves the stamp alone is checked: Darwin says ENOENT for an
+    // empty name at AT_FDCWD on its own, so this one number agrees by accident rather than by
+    // translation, and asserting it would claim a translation that is not there.
+    let answer = linux::utimensat(AT_FDCWD, b"\0", Some(&old), 0);
+    if answer == 0 {
+        eprintln!("FAIL: an empty pathname beside AT_FDCWD with no flag answered 0");
+        return Err(63);
+    }
+    let (sec, _) = mtime_of(here, 63)?;
+    if sec != 1_234_567_890 {
+        eprintln!("FAIL: the refused call moved the working directory to {sec}");
+        return Err(64);
+    }
+    println!("PASS: utimensat with an empty pathname beside AT_FDCWD stamps the working directory");
+    Ok(())
+}
+
+#[unconfined]
+fn check_utimensat_omit() -> Result<(), u8> {
+    let gone = b"utimensat_gone\0";
+    let _ = linux::unlink(gone);
+    // That the name is really not there is the whole premise: if it existed, the two answers below
+    // would be 0 and EINVAL for a reason that has nothing to do with the short circuit.
+    let mut probe: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    if linux::stat(gone, &mut probe) == 0 {
+        eprintln!("FAIL: {gone:?} is still there, so this check would prove nothing");
+        return Err(99);
+    }
+    let omit = two_times(0, UTIME_OMIT, 0, UTIME_OMIT);
+    let answer = linux::utimensat(AT_FDCWD, gone, Some(&omit), 0);
+    if answer != 0 {
+        eprintln!("FAIL: two UTIME_OMITs on a path that is not there (answer={answer})");
+        return Err(74);
+    }
+    let answer = linux::utimensat(AT_FDCWD, gone, Some(&omit), 0xFFFF_FFFF);
+    if answer != 0 {
+        eprintln!("FAIL: two UTIME_OMITs with every flag bit set (answer={answer})");
+        return Err(75);
+    }
+    // And on a file that is there, the stamp does not move.
+    let kept = b"utimensat_kept\0";
+    made_long_ago(kept, 76)?;
+    if linux::utimensat(AT_FDCWD, kept, Some(&omit), 0) != 0 {
+        eprintln!("FAIL: two UTIME_OMITs on a file that is there");
+        return Err(76);
+    }
+    let (sec, _) = mtime_of(kept, 76)?;
+    if sec != LONG_AGO {
+        eprintln!("FAIL: two UTIME_OMITs moved the stamp to {sec}");
+        return Err(77);
+    }
+    let _ = linux::unlink(kept);
+    println!("PASS: two UTIME_OMITs answer 0 and change nothing, whatever else is passed");
+    Ok(())
+}
+
+/// Linux refuses every flag bit but `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`, and does so
+/// before the path is resolved.
+#[unconfined]
+fn check_utimensat_flags() -> Result<(), u8> {
+    let file = b"utimensat_flags\0";
+    made_long_ago(file, 78)?;
+    let fresh = two_times(1_234_567_890, 0, 1_234_567_890, 0);
+    let answer = linux::utimensat(AT_FDCWD, file, Some(&fresh), 0x800);
+    if answer != EINVAL {
+        eprintln!("FAIL: flag 0x800 should be EINVAL (answer={answer})");
+        return Err(78);
+    }
+    let (sec, _) = mtime_of(file, 78)?;
+    if sec != LONG_AGO {
+        eprintln!("FAIL: a refused flag still stamped the file, its mtime is {sec}");
+        return Err(79);
+    }
+    // Before the path: a bit that is not known answers EINVAL and not ENOENT.
+    let gone = b"utimensat_gone2\0";
+    let _ = linux::unlink(gone);
+    let mut probe: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    if linux::stat(gone, &mut probe) == 0 {
+        eprintln!("FAIL: {gone:?} is still there, so this check would prove nothing");
+        return Err(99);
+    }
+    let answer = linux::utimensat(AT_FDCWD, gone, Some(&fresh), 0x800);
+    if answer != EINVAL {
+        eprintln!("FAIL: an unknown flag with a path that is not there (answer={answer})");
+        return Err(80);
+    }
+    // More than one bit, so the plural in the PASS line below is earned. 0x200 and 0x400 are
+    // AT_REMOVEDIR and AT_SYMLINK_FOLLOW, which other calls of this port translate and this one
+    // must refuse; 0x2000 is above both the bits Linux keeps.
+    let mut bit = 0;
+    let refused_bits: [u32; 4] = [0x200, 0x400, 0x2000, 0x8000];
+    while bit < 4 {
+        let answer = linux::utimensat(AT_FDCWD, file, Some(&fresh), refused_bits[bit]);
+        if answer != EINVAL {
+            let which = refused_bits[bit];
+            eprintln!("FAIL: flag {which} should be EINVAL (answer={answer})");
+            return Err(78);
+        }
+        bit += 1;
+    }
+    // The one flag that is known still works.
+    let answer = linux::utimensat(AT_FDCWD, file, Some(&fresh), AT_SYMLINK_NOFOLLOW);
+    if answer != 0 {
+        eprintln!("FAIL: AT_SYMLINK_NOFOLLOW should be taken (answer={answer})");
+        return Err(81);
+    }
+    let (sec, _) = mtime_of(file, 81)?;
+    if sec != 1_234_567_890 {
+        eprintln!("FAIL: AT_SYMLINK_NOFOLLOW answered 0 without stamping, mtime is {sec}");
+        return Err(82);
+    }
+    let _ = linux::unlink(file);
+    println!("PASS: utimensat refuses the flag bits Linux refuses, before the path");
+    Ok(())
+}
+
+/// The nanoseconds Linux's `nsec_valid` refuses. Read unsigned, one bound covers both a count of
+/// a thousand million or more and every negative one. The two values that stand for `UTIME_NOW`
+/// and `UTIME_OMIT` sit above that bound and have to pass.
+///
+/// Without this the arm's own translation of those two values, which takes anything at or above
+/// `UTIME_OMIT` to be one of them, writes a plausible wrong time: 1,500,000,000 arrives as
+/// 426,258,176, and the call still answers 0.
+#[unconfined]
+fn check_utimensat_nsec() -> Result<(), u8> {
+    let file = b"utimensat_nsec\0";
+    // Taken, and checked first of all: UTIME_OMIT is what fills the access time of every case
+    // below, so a guard that refused it would turn up under the name of some other value. It
+    // did, twice, in runs of the bench: the red came out as "tv_nsec 999999999 should be
+    // taken". Only ONE of the two is UTIME_OMIT here, because two of them answer 0 through the
+    // short circuit above without the nanoseconds ever being looked at — which is why putting
+    // this check first was not enough on its own.
+    made_long_ago(file, 87)?;
+    let times = two_times(7_000_000_000, 0, 7_000_000_000, UTIME_OMIT);
+    if linux::utimensat(AT_FDCWD, file, Some(&times), 0) != 0 {
+        eprintln!("FAIL: UTIME_OMIT should be taken");
+        return Err(87);
+    }
+    let (sec, _) = mtime_of(file, 87)?;
+    if sec != LONG_AGO {
+        eprintln!("FAIL: UTIME_OMIT moved the stamp to {sec}");
+        return Err(88);
+    }
+    // The same value in the OTHER field, because the guard runs twice, once per timespec, and the
+    // check above only reaches the second of the two. Every case below fills the access time with
+    // UTIME_OMIT, so a guard that refused it in that field alone would leave the check above green
+    // and surface further down under the name of whatever value that case carries.
+    made_long_ago(file, 87)?;
+    let times = two_times(7_000_000_000, UTIME_OMIT, 7_000_000_000, 0);
+    if linux::utimensat(AT_FDCWD, file, Some(&times), 0) != 0 {
+        eprintln!("FAIL: UTIME_OMIT should be taken in the access time too");
+        return Err(97);
+    }
+    let (sec, _) = mtime_of(file, 87)?;
+    if sec != 7_000_000_000 {
+        eprintln!("FAIL: the modification time was not taken beside an omitted access time, it is {sec}");
+        return Err(98);
+    }
+    // Refused: at the bound, just under the two special values, just over them, and far over.
+    let refused: [u64; 5] = [1_000_000_000, 0x3FFF_FFFD, 0x4000_0000, 0x4000_0003, 1_500_000_000];
+    let mut i: usize = 0;
+    while i < 5 {
+        let nsec = refused[i];
+        made_long_ago(file, 83)?;
+        let times = two_times(0, UTIME_OMIT, 7_000_000_000, nsec);
+        let answer = linux::utimensat(AT_FDCWD, file, Some(&times), 0);
+        if answer != EINVAL {
+            eprintln!("FAIL: tv_nsec {nsec} should be EINVAL (answer={answer})");
+            return Err(83);
+        }
+        let (sec, _) = mtime_of(file, 83)?;
+        if sec != LONG_AGO {
+            eprintln!("FAIL: tv_nsec {nsec} was refused but the stamp moved to {sec}");
+            return Err(84);
+        }
+        i += 1;
+    }
+    // Taken: the largest ordinary count.
+    made_long_ago(file, 85)?;
+    let times = two_times(0, UTIME_OMIT, 7_000_000_000, 999_999_999);
+    let answer = linux::utimensat(AT_FDCWD, file, Some(&times), 0);
+    if answer != 0 {
+        eprintln!("FAIL: tv_nsec 999999999 should be taken (answer={answer})");
+        return Err(85);
+    }
+    let (sec, nsec) = mtime_of(file, 85)?;
+    if (sec, nsec) != (7_000_000_000, 999_999_999) {
+        eprintln!("FAIL: tv_nsec 999999999 gave {sec}.{nsec:09}");
+        return Err(86);
+    }
+    // Taken: UTIME_NOW puts the clock's own time, which is nowhere near 1980.
+    made_long_ago(file, 89)?;
+    let times = two_times(0, UTIME_OMIT, 7_000_000_000, UTIME_NOW);
+    if linux::utimensat(AT_FDCWD, file, Some(&times), 0) != 0 {
+        eprintln!("FAIL: UTIME_NOW should be taken");
+        return Err(89);
+    }
+    let (sec, _) = mtime_of(file, 89)?;
+    // Both ends, against the clock this program can read for itself. An open upper bound would be
+    // satisfied by a port that ignored UTIME_NOW and wrote the seconds field truncated to 32 bits,
+    // which lands in 2055; the window below refuses that.
+    let reading = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_secs(),
+        Err(_) => { eprintln!("FAIL: the clock is before the epoch"); return Err(90); }
+    };
+    if sec + 120 < reading || sec > reading + 120 {
+        eprintln!("FAIL: UTIME_NOW put {sec}, and the clock reads {reading}");
+        return Err(90);
+    }
+    let _ = linux::unlink(file);
+    println!("PASS: utimensat refuses the nanoseconds Linux refuses and takes the two it keeps");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -269,6 +723,24 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_sleep() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_path() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_empty() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_here() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_omit() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_flags() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_utimensat_nsec() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");
