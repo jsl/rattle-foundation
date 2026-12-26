@@ -23,9 +23,11 @@ Borrowed from Rust's target tiers: a tier is a promise about what CI checks.
 
 | Tier | Promise | Today |
 |---|---|---|
-| 1 | Every PR runs the full gate on it; a red result blocks the merge | None. The Linux landing gate is a job for a merge queue, which this project does not use yet, so a maintainer runs it by hand ([#23](https://github.com/rattle-foundation/rattle/issues/23)) |
-| 2 | Every PR that changes `antt/` builds it first; tests may lag | macOS arm64 (AnTT release build) and Linux ARM64 (AnTT build, not required) |
-| 3 | Someone is working on it; CI may not build it | Everything else below |
+| 1 | Every PR is tested on it, and a red `ci-ok` blocks the merge | Linux x86-64: the checks that the change reaches (`ci.yml`). The full landing gate and the macOS release build run only in a merge queue, which this project does not use yet ([#23](https://github.com/rattle-foundation/rattle/issues/23)) |
+| 2 | Built on a schedule when `main` has changed; a red run is reported, it blocks no PR | AnTT release build on Linux ARM64 and macOS arm64, nightly (`platforms.yml`); on Windows x86-64 and ARM64 the same, marked experimental. The ARM64 model against a processor, on PRs that change `arm64-model/` (`arm64-oracle.yml`). The AnTT WebAssembly module, on PRs that change `antt/` and nightly (`wasm.yml`). The Windows compiler package, weekly (`windows-package.yml`) |
+| 3 | May work; CI does not test it | Everything else below |
+
+The `antt` of the preview 3 package for Linux needs glibc 2.34 or newer.
 
 ## Targets
 
