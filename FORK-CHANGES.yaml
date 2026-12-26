@@ -103,7 +103,7 @@ files:
   - {"path": "antt/mathlib/third_party/mathlib/src/Names.antt", "change": "edited", "why": "The module line names Names/Con_.antt, as the file is called since it was renamed for Windows (#33)"}
   - {"path": "antt/mathlib/third_party/mathlib/src/Names/Con.antt", "change": "renamed to `Names/Con_.antt`", "why": "`CON` is a reserved name on Windows, so the file could not be checked out there (#33)"}
   - {"path": "antt/tools/agda2antt/src/emit/mod.rs", "change": "edited", "why": "Override file names escape the characters Windows refuses (`*` as `%2A`) (#33)"}
-  - {"path": "antt/tools/agda2antt/src/main.rs", "change": "edited", "why": "Look overrides up by the escaped file name (#33)"}
+  - {"path": "antt/tools/agda2antt/src/main.rs", "change": "edited", "why": "Look overrides up by the escaped file name (#33); A symbolic link in the output tree is refused before anything there is written or removed"}
   - {"path": "antt/third_party/cubical/overrides/Cubical.Hits.Pushout.Properties/pushout_iso*.antt", "change": "renamed to `pushout_iso%2A.antt`", "why": "`*` cannot stand in a file name on Windows (#33)"}
   - {"path": "antt/port/cubical/overrides/Cubical.Hits.Pushout.Properties/pushout_iso*.antt", "change": "renamed to `pushout_iso%2A.antt`", "why": "The link to the file above, renamed with it (#33)"}
   - {"path": "antt/third_party/cubical/src/Cubical/Hits/Pushout/Properties.antt", "change": "edited", "why": "The comment naming the override file gives its new name (#33)"}
@@ -1643,3 +1643,6 @@ files:
   - {"path": "rattle/compiler/backend/codegen/quick/tests/fetches/BUILD.bazel", "change": "edited", "why": "`corpus_sample` exports the folder that another package reads by path"}
   - {"path": "antt/bench/measure.sh", "change": "edited", "why": "measure.sh passes file names as arguments, never as shell text"}
   - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "A work item of `each` is an argument, never shell text, and stage0 checks crate names"}
+  - {"path": "antt/tools/agda2antt/src/tree.rs", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
+  - {"path": "antt/tools/agda2antt/src/residue.rs", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
+  - {"path": "antt/tools/agda2antt/README.md", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
