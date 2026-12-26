@@ -1646,3 +1646,4 @@ files:
   - {"path": "antt/tools/agda2antt/src/tree.rs", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
   - {"path": "antt/tools/agda2antt/src/residue.rs", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
   - {"path": "antt/tools/agda2antt/README.md", "change": "edited", "why": "A symbolic link in the output tree is refused before anything there is written or removed"}
+  - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Each license and notice path stays whole when it is copied"}

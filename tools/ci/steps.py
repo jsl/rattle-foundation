@@ -94,6 +94,9 @@ def script_steps():
     add("tests-release", "scripts", "unit tests of the release scoreboard", PY + ["-m", "unittest", "discover", "-s", "tools/release", "-p", "test_*.py"])
     add("tests-release-sh", "scripts", "unit tests of the script that packs a release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_sh.py"])
+    add("tests-notices-sh", "scripts", "unit tests of the script that collects the notices",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_notices_sh.py"],
+        skip=None if sys.platform == "linux" else "needs Linux: bash with GNU tools")
     add("tests-proofs", "scripts", "unit tests of the proof tools", PY + ["-m", "unittest", "discover", "-s", "tools/proofs", "-p", "test_*.py"])
     add("tests-fuzz", "scripts", "unit tests of the random program fuzzer", PY + ["-m", "unittest", "discover", "-s", "tools/fuzz", "-p", "test_*.py"])
     add("tests-contracts", "scripts", "unit tests of the list of library contracts",
