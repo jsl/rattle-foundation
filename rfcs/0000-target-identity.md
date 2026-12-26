@@ -1,5 +1,5 @@
 - Start date: 2026-12-26
-- RFC PR: (fill in after opening)
+- RFC PR: [#672](https://github.com/rattle-foundation/rattle/pull/672)
 - Tracking issue: [#661](https://github.com/rattle-foundation/rattle/issues/661)
 
 # Summary
@@ -224,7 +224,7 @@ Consider a program that asks the operating system to open a file. Two builds can
 | --- | --- |
 | x86-64 Linux | Establish that the existing theorem applies to this executable, calling convention, ELF image, runtime, CPU features and kernel model. |
 | [ARM64 Linux](https://github.com/rattle-foundation/rattle/issues/31) | Connect AArch64 instructions, calling convention, ELF loader, Linux syscall adapters and memory ordering to MIR. Hardware comparisons such as [#654](https://github.com/rattle-foundation/rattle/pull/654) test the model. |
-| [macOS](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rfcs/0000-macos-target.md) | Account for Apple's ARM64 ABI, Mach-O image and libSystem assumptions. Callback and stack work such as [#591](https://github.com/rattle-foundation/rattle/pull/591) belongs here. Keep the [ARM64 output warning](https://github.com/rattle-foundation/rattle/blob/691b8d194f9977b0fa06be96f80b24c500711096/rattle/compiler/cli/rattle/src/proved.rt#L39-L57). |
+| [macOS](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rfcs/0000-macos-target.md) | Account for Apple's ARM64 ABI, Mach-O image and libSystem assumptions. Callback and stack work such as [#591](https://github.com/rattle-foundation/rattle/pull/591) belongs here. AlxcBTW added the [ARM64 output warning](https://github.com/rattle-foundation/rattle/blob/691b8d194f9977b0fa06be96f80b24c500711096/rattle/compiler/cli/rattle/src/proved.rt#L39-L57) on `test/mac-joined-3` in [3bbbfc5e6b](https://github.com/rattle-foundation/rattle/commit/3bbbfc5e6b2441c768b9f8b2f0689480672980c3). Keep it until a proof covers the emitted code. |
 | [Windows](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rfcs/0000-windows-target.md) | Relate Microsoft x64 calls, unwinding, PE imports, loading and library contracts. zfzfg's [entry model](https://github.com/rattle-foundation/rattle/pull/551), [calls](https://github.com/rattle-foundation/rattle/pull/552) and [PE tables](https://github.com/rattle-foundation/rattle/pull/553) address separate parts. |
 | [WebAssembly](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rfcs/0000-wasm-target.md) | The proposal concerns single-threaded wasm32 with WASI. [#558](https://github.com/rattle-foundation/rattle/pull/558) builds unproved wasm64 libraries. Specify pointer width, structured control, signatures, linear memory, allocation and the actual host imports for each. |
 | [LLVM](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rfcs/0000-llvm-backend.md) | The proposed backend is unproved. A future MIR-to-LLVM proof would end at IR. Optimizations, target ABI, machine emission, linking and runtime still need coverage. |
@@ -354,13 +354,15 @@ The final conditional theorem should name the admitted module features, engine s
 
 This RFC adds no axioms, checker or proof acceptance path. For a validator, show that acceptance implies the claimed relation for every admitted input. Testing the validator against known mistakes helps find bugs but cannot prove that implication. Implement the reporting changes separately. Any later change to proof acceptance needs its own soundness review.
 
+Steps 3–5 need a machine model for the memory64 features they use. Its semantics would enter the trusted base. Responsibility for writing and testing that model remains open.
+
 The [trusted base](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#L19-L29) still includes source lowering, AnTT, semantics, models, driver, bootstrap and build. [Foreign contracts and GPU boundaries](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#with-foreign-code) must remain visible. For a program using foreign code, report the MIR boundary and refer to the foreign axioms. The validator’s soundness argument must cover decoding, models and composition. Update the threat model in the same implementation PRs, including any new reliance on record matching.
 
-## Coordination with WebAssembly contributors
+## Optional collaboration on WebAssembly proofs
 
-Propose the first scalar example to the WebAssembly contributors at Open Rattle before building a separate test suite. Compare the scope of [manelsen’s wasm32 model](https://github.com/openrattleorg/rattle/blob/c02a466adb1ae711a4c9e225cf3a6eeab60f4609/wasm-model/wasm/docs/CLAIM.md) with the operations the export needs. The projects could share the contract, inputs, expected results and deliberately wrong programs. A common instruction subset does not imply that a wasm32 decoder accepts a memory64 module.
+The RFC and the pilot can proceed independently. In a personal capacity, I’d welcome the chance to compare the first scalar example with Open Rattle contributors. I’d start by comparing the scope of [manelsen’s wasm32 model](https://github.com/openrattleorg/rattle/blob/c02a466adb1ae711a4c9e225cf3a6eeab60f4609/wasm-model/wasm/docs/CLAIM.md) with the operations the export needs. We could exchange the contract, inputs, expected results and deliberately wrong programs. A common instruction subset does not imply that a wasm32 decoder accepts a memory64 module.
 
-Record each compiler revision and pass options. The [`keeps_moves` option in Open Rattle’s expansion pass](https://github.com/openrattleorg/rattle/blob/feffbb09cdd1c265c4dc57c31cc96b5e48732914/rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt#L54-L60) shows how target-specific choices can change the graph before instruction selection. Exchange counterexamples and link the results from both discussions. Share a lemma only once its definitions and premises match. No joint commitment is assumed.
+For any comparison, record each compiler revision and its pass options. The [`keeps_moves` option in Open Rattle’s expansion pass](https://github.com/openrattleorg/rattle/blob/feffbb09cdd1c265c4dc57c31cc96b5e48732914/rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt#L54-L60) shows how target-specific choices can change the graph before instruction selection. A shared lemma would require matching definitions and premises. Neither project is committed to joint work.
 
 # Drawbacks
 
@@ -407,3 +409,4 @@ For WebAssembly, which host assumptions belong on the verdict line itself? For W
 - 2026-12-26 — First draft for #661. Defines the common claim and proposes WebAssembly as the first verification pilot.
 - 2026-12-26 — Expanded the mathematical contract, composition argument, validator, thread and cost obligations, and the worked Web examples.
 - 2026-12-26 — Traced the two proposed backend obligations to Anthropic’s original `IsBuiltFrom` specification.
+- 2026-12-26 — Identified the ARM64 warning’s origin, clarified the trust and ownership of the memory64 model and made collaboration optional.
