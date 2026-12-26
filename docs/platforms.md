@@ -27,8 +27,6 @@ Borrowed from Rust's target tiers: a tier is a promise about what CI checks.
 | 2 | Built on a schedule when `main` has changed; a red run is reported, it blocks no PR | AnTT release build on Linux ARM64 and macOS arm64, nightly (`platforms.yml`); on Windows x86-64 and ARM64 the same, marked experimental. The ARM64 model against a processor, on PRs that change `arm64-model/` (`arm64-oracle.yml`). The AnTT WebAssembly module, on PRs that change `antt/` and nightly (`wasm.yml`). The Windows compiler package, weekly (`windows-package.yml`) |
 | 3 | May work; CI does not test it | Everything else below |
 
-The `antt` of the preview 3 package for Linux needs glibc 2.34 or newer.
-
 ## Targets
 
 | Target | Aim | Where |
