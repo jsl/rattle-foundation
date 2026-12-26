@@ -4,15 +4,15 @@
 
 # Summary
 
+**Should every backend report which program it checked for which target, the last step covered by proof and the first step still assumed?** If no proof applies, say so explicitly.
+
+Reserve “proved executable” or “proved module” for a claim that reaches the identified output bytes under stated assumptions.
+
 [Anthropic’s original Rattle team](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/README.md#L8-L14) set out to make fast systems programs practical to verify all the way to the bytes running on a processor, with explicit environmental assumptions and a small trusted base. This RFC asks how to carry that ambition beyond x86-64 Linux.
 
 Can we make each additional backend substantially cheaper to verify while preserving that guarantee? I propose proving a common part of the compiler once, parameterized by the target facts it actually uses. Each backend must then connect its own output and runtime to an instance of that theorem.
 
-**The immediate decision is small.** Should every backend identify the last step covered by proof and the first step still assumed? This would let us measure how much of the argument carries over as we add targets.
-
-A verdict should tell users which program was checked, where the proof ends and which step still depends on trust. Reserve “proved executable” or “proved module” for a claim that reaches the identified output bytes under stated assumptions.
-
-Use WebAssembly as the first pilot for sharing compiler proofs across targets. Begin by proving a contract about the MIR selected for one Web export. Then establish which optimizer proofs apply and connect that result to the module. Keep [#558](https://github.com/rattle-foundation/rattle/pull/558) available as an unproved build throughout. This proposal adds no condition to merging that work.
+Appendix A sketches how one WebAssembly export could test this proposal. Accepting the reporting rule does not commit the project to that pilot or change what [#558](https://github.com/rattle-foundation/rattle/pull/558) needs to merge.
 
 # Motivation
 
@@ -39,23 +39,9 @@ Our proposal generalizes this pair of obligations across platforms. For a Web li
 
 # Guide-level explanation
 
-Imagine a calendar library. Its common implementation follows the Gregorian leap-year rule. A Web override simply tests divisibility by four. Both give February 2024 an extra day. Only the override does so in 2100. An example test passes, yet a proof about the common implementation says nothing about the other body.
-
-Here is proposed output for two separate operations. The names P and Q identify source selections, R a proof record and E the emitted file.
-
-    Proved calendar — x86_64-linux MIR, selection P (record R)
-      Selected date.rt. No executable requested.
-    Built calendar.wasm — wasm64-unknown-unknown, selection Q
-      Selected date.wasm.rt. No proof recorded for Q or module E.
+Suppose you prove a library on Linux and then build it for Windows. The two builds may select different implementations of the same function. Show which body each target selected and which proof, if any, covers it. A successful Windows build alone cannot extend the Linux proof to the Windows executable.
 
 Even identical files can select different functions through `cfg` in a [Rust-dialect file](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/compiler/resolve/src/collect/options.rt#L106-L113). Show the relevant configuration and source locations when known. If a second selection fails, report “comparison incomplete” with the error. Preserve the original verdict for the program checked.
-
-Now suppose the Web implementation is corrected and its own contract is checked. The first pilot milestone should let us say the following, even while the module writer remains unproved.
-
-    Proved is_leap — wasm64-unknown-unknown MIR, selection Q2
-      Built calendar.wasm. Translation to this module unproved.
-
-This would establish the contract for the implementation the developer selected. The translation to browser code would still need its own justification.
 
 ### Which selection did we check?
 
@@ -65,8 +51,6 @@ Fix a source snapshot S, including dependencies, and a phase request q. Resolve 
     Fresh(S,q)        restricted to selection = Sel(S,q)
 
 This is a proposed equivalence for every admissible cache history. Compare resolved identities up to consistent renaming of internal IDs. Check bodies and interface contents too. Compare diagnostics when resolution fails. A failure cannot stand in for a successful empty selection.
-
-Suppose the compiler looked for date.wasm.rt, found nothing and cached date.rt. Creating the override changes a dependency on absence. Comparing only previously read bytes misses it. Conversely a speculative read can change without affecting any declared function. Keep reads for dependency tracking and explain participation from the selected program.
 
 [Build Systems à la Carte](https://www.microsoft.com/en-us/research/publication/build-systems-la-carte/) motivates comparison with a clean result. Apply the same discipline independently to proof coverage. Equal selections can still have different layouts, call models, proof options or output artifacts. Record the requested and effective target for each phase, even when a default supplied one of them.
 
@@ -195,17 +179,6 @@ At each target instruction boundary let I(e,m) relate control points, live value
 
 The star allows a finite sequence of steps. The rank prevents an infinite suffix of target steps matched only by standing still. Establish entry, matching final and blocked states, and the absence of unexpected traps separately. Iterating the rule then builds a consistent witness. For concurrent code prove that a fair implementation run has an admissible fair witness. A local rank alone gives no scheduling guarantee.
 
-### A small translation calculation
-
-Consider an illustrative unsigned byte comparison. The source operation computes a strict comparison of a and b and places its Boolean in d. A native adapter might receive words r and s with unspecified high bits. A Web adapter might receive two i32 values. For this example both adapters promise to interpret only the low byte.
-
-    a = r mod 256             b = s mod 256
-    z = 1 if a < b else 0    expected value at d = z
-
-Mask each input with 255. For any unsigned word r, write r = 256q + a with 0 ≤ a < 256. Masking removes exactly the multiple of 256. Both resulting operands lie in the byte range, so a wider unsigned comparison preserves their order. Materializing its truth value as 0 or 1 gives z. This argument quantifies over the ignored bits. Comparing raw words fails already at r = 256 and s = 1.
-
-Of the 65,536 ordered byte pairs, 256 are ties. Swapping the operands changes all 65,280 unequal cases. Substituting a non-strict comparison changes exactly the ties. A signed byte interpretation fails at 128 and 1. These are mathematical predictions for negative controls.
-
 ### What a validator would have to prove
 
 Let V check a candidate artifact E against graph X, at boundary B under assumptions C. Its soundness obligation is universal over candidate bytes, including bytes the intended emitter would never produce.
@@ -232,7 +205,7 @@ Consider a program that asks the operating system to open a file. Two builds can
 
 ### Lifting a function proof to threads
 
-The single-thread Web pilot excludes this obligation. A common architecture still needs to say where it belongs. The original [memory-model discussion](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/RELATED_WORK.md#L83-L89) points to [Cho and colleagues](https://www.cs.tau.ac.il/~orilahav/papers/pldi22_full.pdf). A useful question from that work is how to lift a local argument through the machine that composes threads.
+The optional single-threaded example in Appendix A excludes this obligation. A common architecture still needs to say where it belongs. The original [memory-model discussion](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/RELATED_WORK.md#L83-L89) points to [Cho and colleagues](https://www.cs.tau.ac.il/~orilahav/papers/pldi22_full.pdf). A useful question from that work is how to lift a local argument through the machine that composes threads.
 
 Consider two atomic locations, data and ready, both initially zero. Assume ordinary coherent atomics with release and acquire synchronization, no intervening writes and successful initialization.
 
@@ -263,7 +236,84 @@ Build on [the agreed two changes](https://github.com/rattle-foundation/rattle/is
 
 Extend [the driver tests](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/compiler/driver/tests/src/windows_files.rt#L89-L195) with warm versus fresh resolutions after adding, editing and removing an override. Include a missing child, identical paths with different selected definitions and a speculative read. Independently swap a record's target, artifact or assumptions and require the stronger claim to disappear. An unrelated failed comparison must leave the original claim scoped to its own inputs.
 
-## 4. WebAssembly verification pilot
+# Soundness and the trusted base
+
+This RFC adds no axioms, checker or proof acceptance path. For a validator, show that acceptance implies the claimed relation for every admitted input. Testing the validator against known mistakes helps find bugs but cannot prove that implication. Implement the reporting changes separately. Any later change to proof acceptance needs its own soundness review.
+
+The [trusted base](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#L19-L29) still includes source lowering, AnTT, semantics, models, driver, bootstrap and build. [Foreign contracts and GPU boundaries](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#with-foreign-code) must remain visible. For a program using foreign code, report the MIR boundary and refer to the foreign axioms. The validator’s soundness argument must cover decoding, models and composition. Update the threat model in the same implementation PRs, including any new reliance on record matching.
+
+# Drawbacks
+
+A second resolution costs time. Make full comparisons opt-in and allow immutable manifest references. A common optimizer boundary can constrain a backend’s choices. Measure build latency, code size and execution separately. Appendix A shows how to bound the work of a byte scan and what would be needed to carry that bound through emission.
+
+## Measuring proof reuse
+
+Fix a corpus, the same behavioral claim and a baseline implementation. For each additional target, report shared lemmas instantiated unchanged, premises newly discharged, target-specific lemmas, engineering time, checking time and remaining assumptions. Charge modifications to shared proofs too. Compare at equal coverage. A shorter proof obtained by moving the loader into the trusted base answers a different question. To track the original performance goals, also measure edit-to-binary latency and the speed of the emitted program on the same workload.
+
+The hypothesis fails for the proposed boundary if recovering its premises repeatedly costs as much as proving the translation directly. Publish that result and reconsider where to split the proof.
+
+# Alternatives
+
+Independent target notes cost less but can give “proved” incompatible meanings. A universal emitter would couple platform-specific decisions. Expanded Mid is one possible boundary in Appendix A. A backend using another representation can satisfy the same reporting and refinement rules directly.
+
+# Prior art
+
+[The common target proposal](https://github.com/rattle-foundation/rattle/issues/192#issuecomment-8075294421), [Alex's response](https://github.com/rattle-foundation/rattle/issues/192#issuecomment-8075380131) and [xymoxy's Windows configuration work](https://github.com/rattle-foundation/rattle/pull/277) motivate resolving selection consistently. Alex's [Web draft](https://github.com/rattle-foundation/rattle/pull/558/commits) preserves the work of noler-projects. Its [Web selection and Linux support claim](https://github.com/rattle-foundation/rattle/blob/c56d2aaae7a394b189085d7d120a73f0fbfb7ee4/rattle/compiler/driver/src/platform.rt#L9-L36) illustrate distinct roles. In [Open Rattle’s ARM64 Linux adapter](https://github.com/openrattleorg/rattle/blob/bee1083a25639fb39e36e2bb48e7e59fc5b8f62b/rattle/compiler/backend/arm64/src/linux_runtime.rt#L584-L605), noler-projects translates file-open flags between two Linux architectures. The proof must preserve the requested operation across that conversion.
+
+[Rattle's own research notes](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/RELATED_WORK.md#L43-L75) connect register allocation checks, incremental builds and effect trees. They suggest three practical tests. Check a proposed allocation against the values that must survive it. Compare a warm build with a fresh one after a new override appears. Compare observable requests and replies even when the final values agree.
+
+[Leroy's compiler simulations](https://arxiv.org/abs/0902.2137) motivate relating executions. [Rideau and Leroy](https://xavierleroy.org/publi/validation-regalloc.pdf) validate register allocation and spilling by checking the result of an allocation. [Interaction Trees](https://arxiv.org/abs/1906.00046) and [Choice Trees](https://arxiv.org/abs/2211.06863) explain why requests, replies and alternative executions matter. [Podkopaev, Lahav and Vafeiadis](https://arxiv.org/abs/1807.07892) illustrate the extra work needed for weak memory. These are methods to draw on. Each Rattle claim still needs its own evidence.
+
+# Unresolved questions
+
+Should every backend show the last checked step and the first uncovered step together?
+
+For Windows, how should a checked calling convention appear if loading or imports remain assumed?
+
+# Revisions
+
+- 2026-12-26 — First draft for #661. Defines the common claim and proposes WebAssembly as the first verification pilot.
+- 2026-12-26 — Expanded the mathematical contract, composition argument, validator, thread and cost obligations, and the worked Web examples.
+- 2026-12-26 — Traced the two proposed backend obligations to Anthropic’s original `IsBuiltFrom` specification.
+- 2026-12-26 — Identified the ARM64 warning’s origin, clarified the trust and ownership of the memory64 model and made collaboration optional.
+- 2026-12-26 — Moved the WebAssembly pilot and worked examples to Appendix A so the reporting rule can be considered independently.
+
+# Appendix A · WebAssembly pilot and worked examples
+
+These examples illustrate the evidence a backend could report. They describe proposed checks and proof obligations. None is a prerequisite for adopting the reporting rule.
+
+## A calendar export on two targets
+
+Imagine a calendar library. Its common implementation follows the Gregorian leap-year rule. A Web override simply tests divisibility by four. Both give February 2024 an extra day. Only the override does so in 2100. An example test passes, yet a proof about the common implementation says nothing about the other body.
+
+Here is proposed output for two separate operations. The names P and Q identify source selections, R a proof record and E the emitted file.
+
+    Proved calendar — x86_64-linux MIR, selection P (record R)
+      Selected date.rt. No executable requested.
+    Built calendar.wasm — wasm64-unknown-unknown, selection Q
+      Selected date.wasm.rt. No proof recorded for Q or module E.
+
+Now suppose the Web implementation is corrected and its own contract is checked. The first pilot milestone should let us say the following, even while the module writer remains unproved.
+
+    Proved is_leap — wasm64-unknown-unknown MIR, selection Q2
+      Built calendar.wasm. Translation to this module unproved.
+
+This would establish the contract for the implementation the developer selected. The translation to browser code would still need its own justification.
+
+Suppose the compiler looked for date.wasm.rt, found nothing and cached date.rt. Creating the override changes a dependency on absence. Comparing only previously read bytes misses it. Conversely a speculative read can change without affecting any declared function. Keep reads for dependency tracking and explain participation from the selected program.
+
+## A small translation calculation
+
+Consider an illustrative unsigned byte comparison. The source operation computes a strict comparison of a and b and places its Boolean in d. A native adapter might receive words r and s with unspecified high bits. A Web adapter might receive two i32 values. For this example both adapters promise to interpret only the low byte.
+
+    a = r mod 256             b = s mod 256
+    z = 1 if a < b else 0    expected value at d = z
+
+Mask each input with 255. For any unsigned word r, write r = 256q + a with 0 ≤ a < 256. Masking removes exactly the multiple of 256. Both resulting operands lie in the byte range, so a wider unsigned comparison preserves their order. Materializing its truth value as 0 or 1 gives z. This argument quantifies over the ignored bits. Comparing raw words fails already at r = 256 and s = 1.
+
+Of the 65,536 ordered byte pairs, 256 are ties. Swapping the operands changes all 65,280 unequal cases. Substituting a non-strict comparison changes exactly the ties. A signed byte interpretation fails at 128 and 1. These are mathematical predictions for negative controls.
+
+## WebAssembly verification pilot
 
 ### What #558 provides today
 
@@ -283,6 +333,8 @@ These numbers describe a development sequence. The platform guide’s A0–A3 le
 | 3 · Scalar translation | Establish the function relation for one pure export. Relate Mid values to Wasm locals and operand stack at every join. Name the covered function and preconditions. |
 | 4 · Module bytes | Bind the result to the decoded bytes, exports, reachable helpers, tables and initialization. Cover memory, traps and runtime components used by the admitted subset. Exclude unsupported modules. |
 | 5 · Conditional platform claim | Compose the steps under an explicit VM model and named host contracts. Show that instantiation and calls satisfy the premises. Only then claim A2 for the covered module. The engine and host remain trusted as stated. |
+
+Steps 3–5 need a machine model for the memory64 features they use. Its semantics would enter the trusted base. Responsibility for writing and testing that model remains open.
 
 Report each milestone at its own scope. A claim spanning multiple steps requires their composition. Keep unproved builds useful for unsupported programs. Do not require a full Web standard library proof before attempting a self-contained scalar example. Account for every runtime component the emitted module actually reaches.
 
@@ -340,35 +392,7 @@ For i < n this gives p + i < L, so the effective address fits w bits without wra
 
 For an array [7, 0, 9], the first iteration returns to the header with i = 1. The second exits with i = 1. Redirecting the second exit to depth 0 can leave the module well typed while it reads zero forever. The rank argument fails exactly there.
 
-### What the module boundary adds
-
-For a closed pilot decode the type, function, code and export sections together. Resolve the exported name through its index to the intended body and signature. Check any start function, initialized globals, data segments, tables and reachable helpers. Establish the initial memory relation after instantiation. Specify which state a second call can observe.
-
-For an open module give each import a contract over the input region it can read, the region it can change and the allowed replies or traps. If a call can grow memory, re-establish the address relation and account for any host views that must be refreshed. If a call can re-enter the module, prove the invariant at that point or exclude re-entry explicitly.
-
-A wasm32 host adapter cannot narrow an arbitrary memory64 address. For example, reducing 2^32 + 7 modulo 2^32 produces 7, aliasing a distinct address. To justify narrowing, prove that the entire accessed range fits and belongs to the corresponding allocation, then preserve the meaning of the length and return values. This is a condition on the adapter even if the scalar comparison proof applies unchanged.
-
-The final conditional theorem should name the admitted module features, engine semantics, resource bounds and host contract. State how failure to instantiate, a runtime trap, a host exception and normal return appear to the caller. A proof under that abstract engine still relies on the deployed engine implementing its semantics.
-
-# Soundness and the trusted base
-
-This RFC adds no axioms, checker or proof acceptance path. For a validator, show that acceptance implies the claimed relation for every admitted input. Testing the validator against known mistakes helps find bugs but cannot prove that implication. Implement the reporting changes separately. Any later change to proof acceptance needs its own soundness review.
-
-Steps 3–5 need a machine model for the memory64 features they use. Its semantics would enter the trusted base. Responsibility for writing and testing that model remains open.
-
-The [trusted base](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#L19-L29) still includes source lowering, AnTT, semantics, models, driver, bootstrap and build. [Foreign contracts and GPU boundaries](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/docs/THREAT_MODEL.md#with-foreign-code) must remain visible. For a program using foreign code, report the MIR boundary and refer to the foreign axioms. The validator’s soundness argument must cover decoding, models and composition. Update the threat model in the same implementation PRs, including any new reliance on record matching.
-
-## Optional collaboration on WebAssembly proofs
-
-The RFC and the pilot can proceed independently. In a personal capacity, I’d welcome the chance to compare the first scalar example with Open Rattle contributors. I’d start by comparing the scope of [manelsen’s wasm32 model](https://github.com/openrattleorg/rattle/blob/c02a466adb1ae711a4c9e225cf3a6eeab60f4609/wasm-model/wasm/docs/CLAIM.md) with the operations the export needs. We could exchange the contract, inputs, expected results and deliberately wrong programs. A common instruction subset does not imply that a wasm32 decoder accepts a memory64 module.
-
-For any comparison, record each compiler revision and its pass options. The [`keeps_moves` option in Open Rattle’s expansion pass](https://github.com/openrattleorg/rattle/blob/feffbb09cdd1c265c4dc57c31cc96b5e48732914/rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt#L54-L60) shows how target-specific choices can change the graph before instruction selection. A shared lemma would require matching definitions and premises. Neither project is committed to joint work.
-
-# Drawbacks
-
-A second resolution costs time. Make full comparisons opt-in and allow immutable manifest references. A common optimizer boundary can constrain a backend’s choices. Measure build latency, code size and execution separately. The scan examines at most n bytes in the abstract algorithm. The next section derives the bound and states what it would take to carry it through emission.
-
-## Cost as a second theorem
+### Cost as a second theorem
 
 For the scan, charge one unit per inspected array byte. If j is the first zero, exactly j + 1 bytes are inspected. If no zero exists the count is n. More generally, starting at header i with invariant intact, let C(i) count the remaining inspections.
 
@@ -380,33 +404,22 @@ Induction on n − i gives C(i) ≤ n − i. The all-nonzero input attains the b
 
 For a concrete target, suppose entry and exit together cost at most b, each inspection including its control flow at most k and a final length check at most h. A proposed bound is b + k C(0) + h. Prove the charges cover every emitted step, including silent steps. A vectorized scan needs a different accounting and must justify any additional reads. Wall-clock latency also depends on the engine, hardware and environment.
 
-## Measuring proof reuse
+### What the module boundary adds
 
-Fix a corpus, the same behavioral claim and a baseline implementation. For each additional target, report shared lemmas instantiated unchanged, premises newly discharged, target-specific lemmas, engineering time, checking time and remaining assumptions. Charge modifications to shared proofs too. Compare at equal coverage. A shorter proof obtained by moving the loader into the trusted base answers a different question. To track the original performance goals, also measure edit-to-binary latency and the speed of the emitted program on the same workload.
+For a closed pilot decode the type, function, code and export sections together. Resolve the exported name through its index to the intended body and signature. Check any start function, initialized globals, data segments, tables and reachable helpers. Establish the initial memory relation after instantiation. Specify which state a second call can observe.
 
-The hypothesis fails for the proposed boundary if recovering its premises repeatedly costs as much as proving the translation directly. Publish that result and reconsider where to split the proof.
+For an open module give each import a contract over the input region it can read, the region it can change and the allowed replies or traps. If a call can grow memory, re-establish the address relation and account for any host views that must be refreshed. If a call can re-enter the module, prove the invariant at that point or exclude re-entry explicitly.
 
-# Alternatives
+A wasm32 host adapter cannot narrow an arbitrary memory64 address. For example, reducing 2^32 + 7 modulo 2^32 produces 7, aliasing a distinct address. To justify narrowing, prove that the entire accessed range fits and belongs to the corresponding allocation, then preserve the meaning of the length and return values. This is a condition on the adapter even if the scalar comparison proof applies unchanged.
 
-Independent target notes cost less but can give “proved” incompatible meanings. A universal emitter would couple platform-specific decisions. Expanded Mid is a candidate for this pilot. A backend using another representation can satisfy the same reporting and refinement rules directly.
+The final conditional theorem should name the admitted module features, engine semantics, resource bounds and host contract. State how failure to instantiate, a runtime trap, a host exception and normal return appear to the caller. A proof under that abstract engine still relies on the deployed engine implementing its semantics.
 
-# Prior art
+## Optional collaboration on WebAssembly proofs
 
-[The common target proposal](https://github.com/rattle-foundation/rattle/issues/192#issuecomment-8075294421), [Alex's response](https://github.com/rattle-foundation/rattle/issues/192#issuecomment-8075380131) and [xymoxy's Windows configuration work](https://github.com/rattle-foundation/rattle/pull/277) motivate resolving selection consistently. Alex's [Web draft](https://github.com/rattle-foundation/rattle/pull/558/commits) preserves the work of noler-projects. Its [Web selection and Linux support claim](https://github.com/rattle-foundation/rattle/blob/c56d2aaae7a394b189085d7d120a73f0fbfb7ee4/rattle/compiler/driver/src/platform.rt#L9-L36) illustrate distinct roles. In [Open Rattle’s ARM64 Linux adapter](https://github.com/openrattleorg/rattle/blob/bee1083a25639fb39e36e2bb48e7e59fc5b8f62b/rattle/compiler/backend/arm64/src/linux_runtime.rt#L584-L605), noler-projects translates file-open flags between two Linux architectures. The proof must preserve the requested operation across that conversion.
+The RFC and the pilot can proceed independently. In a personal capacity, I’d welcome the chance to compare the first scalar example with Open Rattle contributors. I’d start by comparing the scope of [manelsen’s wasm32 model](https://github.com/openrattleorg/rattle/blob/c02a466adb1ae711a4c9e225cf3a6eeab60f4609/wasm-model/wasm/docs/CLAIM.md) with the operations the export needs. We could exchange the contract, inputs, expected results and deliberately wrong programs. A common instruction subset does not imply that a wasm32 decoder accepts a memory64 module.
 
-[Rattle's own research notes](https://github.com/rattle-foundation/rattle/blob/cea0e33e55f1c7f32f7f84347fca20fe2c06eab7/rattle/RELATED_WORK.md#L43-L75) connect register allocation checks, incremental builds and effect trees. They suggest three practical tests. Check a proposed allocation against the values that must survive it. Compare a warm build with a fresh one after a new override appears. Compare observable requests and replies even when the final values agree.
+For any comparison, record each compiler revision and its pass options. The [`keeps_moves` option in Open Rattle’s expansion pass](https://github.com/openrattleorg/rattle/blob/feffbb09cdd1c265c4dc57c31cc96b5e48732914/rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt#L54-L60) shows how target-specific choices can change the graph before instruction selection. A shared lemma would require matching definitions and premises. Neither project is committed to joint work.
 
-[Leroy's compiler simulations](https://arxiv.org/abs/0902.2137) motivate relating executions. [Rideau and Leroy](https://xavierleroy.org/publi/validation-regalloc.pdf) validate register allocation and spilling by checking the result of an allocation. [Interaction Trees](https://arxiv.org/abs/1906.00046) and [Choice Trees](https://arxiv.org/abs/2211.06863) explain why requests, replies and alternative executions matter. [Podkopaev, Lahav and Vafeiadis](https://arxiv.org/abs/1807.07892) illustrate the extra work needed for weak memory. These are methods to draw on. Each Rattle claim still needs its own evidence.
+## Open questions for the pilot
 
-# Unresolved questions
-
-Should every backend show the last checked step and the first uncovered step together? If so, should the first proof-sharing experiment use one Web export at expanded Mid?
-
-For WebAssembly, which host assumptions belong on the verdict line itself? For Windows, how should a checked calling convention appear if loading or imports remain assumed?
-
-# Revisions
-
-- 2026-12-26 — First draft for #661. Defines the common claim and proposes WebAssembly as the first verification pilot.
-- 2026-12-26 — Expanded the mathematical contract, composition argument, validator, thread and cost obligations, and the worked Web examples.
-- 2026-12-26 — Traced the two proposed backend obligations to Anthropic’s original `IsBuiltFrom` specification.
-- 2026-12-26 — Identified the ARM64 warning’s origin, clarified the trust and ownership of the memory64 model and made collaboration optional.
+Should the first proof-sharing experiment use one Web export at expanded Mid? For WebAssembly, which host assumptions belong on the verdict line itself?
