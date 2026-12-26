@@ -3,7 +3,7 @@
 
 //! Apple Silicon Darwin / libSystem.B.dylib imports, foreign dylib imports, and syscall table.
 
-pub const LIBSYSTEM_IMPORTS: [&str; 106] = [
+pub const LIBSYSTEM_IMPORTS: [&str; 112] = [
     "_exit",                                 //  0
     "___error",                              //  1
     "_read",                                 //  2
@@ -110,6 +110,12 @@ pub const LIBSYSTEM_IMPORTS: [&str; 106] = [
     "_proc_pidinfo",                         // 103
     "__exit",                                // 104
     "_proc_pidpath",                         // 105
+    "_gettimeofday",                         // 106
+    "_settimeofday",                         // 107
+    "_clock_settime",                        // 108
+    "_time",                                 // 109
+    "_times",                                // 110
+    "_utime",                                // 111
 ];
 
 /// C's `exit`, which flushes its streams and runs its handlers, as in a hosted program on x86-64. `_exit` does neither.
@@ -216,6 +222,12 @@ pub const IMP_PTHREAD_SIGMASK: u32 = 102;
 pub const IMP_PROC_PIDINFO: u32 = 103;
 pub const IMP_EXIT_AT_ONCE: u32 = 104;
 pub const IMP_PROC_PIDPATH: u32 = 105;
+pub const IMP_GETTIMEOFDAY: u32 = 106;
+pub const IMP_SETTIMEOFDAY: u32 = 107;
+pub const IMP_CLOCK_SETTIME: u32 = 108;
+pub const IMP_TIME: u32 = 109;
+pub const IMP_TIMES: u32 = 110;
+pub const IMP_UTIME: u32 = 111;
 
 pub const F_GETFL: u32 = 3;
 
@@ -337,6 +349,13 @@ pub enum CallKind {
     Kill,
     /// The same as `Direct` for C that returns an int, so only the low half of what it returns is set.
     DirectInt(u32),
+    /// A call that gives a 64-bit number and -1 for an error (`time`, `times`).
+    DirectLong(u32),
+    ClockSet,
+    Settimeofday,
+    Gettimeofday,
+    Utimes,
+    Futimesat,
     Wait4,
     Sigaction,
     Sigprocmask,
@@ -519,6 +538,14 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "recvfrom_no_address" => CallKind::RecvfromNoAddress,
         "statx" => CallKind::Statx,
         "utimensat" => CallKind::Utimensat,
+        "time" => CallKind::DirectLong(IMP_TIME),
+        "times" => CallKind::DirectLong(IMP_TIMES),
+        "utime" => CallKind::DirectInt(IMP_UTIME),
+        "settimeofday" => CallKind::Settimeofday,
+        "gettimeofday" => CallKind::Gettimeofday,
+        "clock_settime" => CallKind::ClockSet,
+        "utimes" => CallKind::Utimes,
+        "futimesat" => CallKind::Futimesat,
         "preadv2" => CallKind::Vectored2(IMP_PREADV, IMP_READV),
         "pwritev2" => CallKind::Vectored2(IMP_PWRITEV, IMP_WRITEV),
         _ => CallKind::Enosys,
