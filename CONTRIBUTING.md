@@ -138,9 +138,10 @@ Building the Rattle compiler takes hours, and most first changes don't need it. 
 
 [THREAT_MODEL.md](rattle/docs/THREAT_MODEL.md) and [AnTT's README](antt/README.md#trusted-base) say what is trusted. [CODEOWNERS](.github/CODEOWNERS) lists the paths, and it is the one list. Changes to them need the approval of a core team member who did not write them, and the PR description needs a `## Soundness` section saying why the change is sound. The `trusted-base` check fails without it. The paths are:
 
-- AnTT's kernels, core, elaborator, terms, formats and native extensions, its library (`antt/lib`), its tools and `devloop.sh`, `Cargo.lock` and the Rust toolchain pin
-- Rattle's program logic, standard library contracts, compiler front end and driver, bootstrap, Bazel rules and reference
+- AnTT's kernels, core, elaborator, terms, formats and native extensions with the crates that these are built on, its libraries (`antt/lib`, `antt/port`), its tools and `devloop.sh`, `Cargo.toml`, `Cargo.lock`, every Rust toolchain pin and every `.cargo` folder
+- Rattle's program logic, standard library contracts, compiler front end and driver, bootstrap, Bazel rules and settings, and reference
 - The x86 and Linux models, their Lake file and every `lean-toolchain` pin
+- The cryptography (`stack/crypto`, `stack/tls`, `stack/x509`, `stack/https`, `stack/http3`) and `stack/controls.py`
 - All `third_party` folders, CI (`.github/`), `tools/`, the agent rules and the project's own rules (`GOVERNANCE.md`, `MAINTAINERS`, `SECURITY.md`, `LICENSE`, `NOTICE`)
 
 ## Conduct
