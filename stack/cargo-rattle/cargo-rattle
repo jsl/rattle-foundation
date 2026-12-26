@@ -13894,6 +13894,11 @@ def _bazel_crates(root):
         if here != root and ("MODULE.bazel" in files or "WORKSPACE.bazel" in files or "WORKSPACE" in files):
             dirs.clear()  # another project's // starts here
             continue
+        if "target" in dirs and not is_link(here / "target"):  # what a build writes, but it may be a package
+            for filename in ("BUILD.bazel", "BUILD"):
+                if (here / "target" / filename).is_file():
+                    say("Skipping", "%s: folders called `target` are not read" % (here / "target" / filename))
+                    break
         dirs[:] = sorted(d for d in dirs if d not in (".git", "target") and not is_link(here / d))
         for filename in ("BUILD.bazel", "BUILD"):
             if filename in files:
@@ -13955,10 +13960,7 @@ def cmd_import_bazel(args):
         sys.stdout.write(text)
         return
     manifest = root / MANIFEST
-    try:
-        with manifest.open("x", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-    except FileExistsError:
+    if not create_only(manifest, text):
         die("%s already exists; use --dry-run to see the new manifest" % manifest)
     say("Wrote", "%s (%d %s)" % (manifest, len(crates), "crate" if len(crates) == 1 else "crates"))
 
