@@ -49,6 +49,6 @@ Both databases run one statement at a time, so `statements` cuts the SQL at each
 
 ## Tests
 
-`stack/test.sh migrate` runs over real `db` files, with no server. Two tests need a server, and do nothing unless `MIGRATE_POSTGRES=host:port:user:password:database` names a scratch database: `postgres_does_what_db_does_and_one_session_at_a_time` runs the same steps on PostgreSQL, and four sessions at once (it drops `schema_migrations`, `users` and `orders` there), and `postgres_takes_the_table_of_no_other_role` tries what a second role can do to the table (its user has to be a superuser: it makes and drops the database `migrate_test` and two roles). CI sets no server, so they are not part of CI. They were run by hand against PostgreSQL 16, 17 and 19.
+`stack/test.sh migrate` runs over real `db` files, with no server. Two tests need a server, and do nothing unless `MIGRATE_POSTGRES=host:port:user:password:database` names a scratch database: `postgres_does_what_db_does_and_one_session_at_a_time` runs the same steps on PostgreSQL, and four sessions at once (it drops the tables `schema_migrations`, `users`, `orders` and `b` there), and `postgres_takes_the_table_of_no_other_role` tries what a second role can do to the table (its user has to be a superuser: it makes and drops the database `migrate_test` and two roles). CI sets no server, so they are not part of CI. They were run by hand against PostgreSQL 16, 17 and 19.
 
 Run its tests with `stack/test.sh migrate`.
