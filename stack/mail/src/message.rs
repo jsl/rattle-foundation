@@ -16,8 +16,10 @@
 //!   (`Error::NonAsciiAddrSpec`), because an encoded-word must not
 //!   appear in an addr-spec (RFC 2047 section 5). A quoted display name is
 //!   encoded without its quotes and escapes, which are not part of the name;
-//! - An address value is one address: a comma, or an open quote, comment or
-//!   group, which would add or swallow a recipient, is refused;
+//! - An address value is one address: a second address, a comma, or an open
+//!   quote, comment or group, which would add or swallow a recipient, is
+//!   refused. A name outside ASCII may have a comma, which goes into its
+//!   encoded-word, but no address;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
 //!   a line that cannot fit is refused with `Error::LineTooLong`. A header
 //!   with an encoded-word is folded to lines of 76 characters (RFC 2047
@@ -106,10 +108,11 @@ pub enum Error {
     /// does not send SMTPUTF8, so the address cannot be written.
     NonAsciiAddrSpec(&'static str),
     /// The value isn't one address: outside quotes and comments it has a
-    /// comma, a semicolon or a colon, or one of these or a bracket is left
-    /// open. A group of nobody, `undisclosed-recipients:;`, is taken.
-    /// With other recipients around it a reader would see one more, or one
-    /// less, than the message is sent to. A name with a comma needs quotes:
+    /// comma, a semicolon or a colon, a second address or any text after the
+    /// brackets, or a quote, a comment or a bracket is left open. A group of
+    /// nobody, `undisclosed-recipients:;`, is taken. With other recipients
+    /// around it a reader would see one more, or one less, than the message is
+    /// sent to. A name with a comma or an address in it needs quotes:
     /// `"Doe, Jane" <jane@example.com>`.
     NotOneAddress(&'static str),
     /// `Date` or `Message-ID` is not ASCII: both have a fixed syntax
@@ -366,6 +369,8 @@ fn encode_phrase(header: &'static str, value: &str) -> Result<String, Error> {
                 // Only a space that `trim` took off was outside ASCII. The name is
                 // written as it is, and there its quotes are syntax.
                 Ok(format!("{phrase} {}", &value[i..]))
+            } else if holds_an_address(phrase) {
+                Err(Error::NotOneAddress(header))
             } else {
                 Ok(format!("{} {}", encoded_word(&unquoted(phrase)), &value[i..]))
             }
@@ -406,29 +411,77 @@ fn unquoted(phrase: &str) -> String {
     out
 }
 
+/// Whether the display name `phrase` has another address in it, outside quotes
+/// and comments: one in brackets, one with no space at its `@`, or an `@` beside
+/// a comma or a semicolon. In an encoded-word it would pass for a part of the
+/// name, and that recipient would be missing from the header. A quote or comment
+/// left open could hide one too, so it counts as well.
+fn holds_an_address(phrase: &str) -> bool {
+    let (mut quoted, mut comments) = (false, 0usize);
+    let (mut at, mut separator) = (false, false);
+    let mut last = ' ';
+    let mut chars = phrase.chars();
+    while let Some(c) = chars.next() {
+        let before = std::mem::replace(&mut last, c);
+        match c {
+            '\\' if quoted || comments > 0 => {
+                chars.next();
+            }
+            '"' if comments == 0 => quoted = !quoted,
+            _ if quoted => {}
+            '(' => comments += 1,
+            ')' => comments = comments.saturating_sub(1),
+            _ if comments > 0 => {}
+            '<' => return true,
+            '@' if joins(before, chars.as_str()) => return true,
+            '@' => at = true,
+            ',' | ';' => separator = true,
+            _ => {}
+        }
+    }
+    quoted || comments > 0 || (at && separator)
+}
+
+/// Whether an `@` between the character `before` and the text `after` joins the
+/// two halves of an address, as in `jane@example.com`. The one in `Jane @ Work`
+/// or `Jane @work` is text.
+fn joins(before: char, after: &str) -> bool {
+    !before.is_whitespace() && after.starts_with(|c: char| !c.is_whitespace())
+}
+
 /// Whether `value`, as it is written, stays one entry of a list of addresses
 /// (RFC 5322 section 3.4).
 fn is_one_address(value: &str) -> bool {
     let (mut quoted, mut literal, mut angle, mut comments) = (false, false, false, 0usize);
+    // An address without brackets was read; the brackets were closed.
+    let (mut bare, mut closed) = (false, false);
+    let mut last = ' ';
     let mut chars = value.strip_suffix(":;").unwrap_or(value).chars();
     while let Some(c) = chars.next() {
+        let before = std::mem::replace(&mut last, c);
         match c {
             '\\' if quoted || comments > 0 => {
                 if chars.next().is_none() {
                     return false;
                 }
             }
-            '"' if comments == 0 => quoted = !quoted,
+            '"' if comments == 0 && !closed => quoted = !quoted,
             _ if quoted => {}
             '(' => comments += 1,
             ')' if comments > 0 => comments -= 1,
             _ if comments > 0 => {}
+            // Only a comment may follow the brackets.
+            _ if closed && !c.is_whitespace() => return false,
             // The domain of `a@[IPv6:::1]`.
             '[' => literal = true,
             ']' => literal = false,
             ':' if literal => {}
+            '<' if angle => return false,
             '<' => angle = true,
-            '>' => angle = false,
+            '>' if angle => (angle, closed) = (false, true),
+            // A second address, in brackets or not.
+            '@' if bare => return false,
+            '@' if !angle => bare = joins(before, chars.as_str()),
             ',' | ';' | ':' => return false,
             _ => {}
         }

@@ -791,6 +791,26 @@ fn an_address_value_that_adds_or_swallows_a_recipient_is_refused() {
         "team: jane@example.com",
         "Jane <jane@example.com",
         "J\u{fc}rgen <a@example.com,b@example.com>",
+        "Jane <jane@example.com> <eve@example.org>",
+        "J\u{fc}rgen <j@example.com> <eve@example.org>",
+        // An encoded-word would hide the first address in the name of the second.
+        "Jane <jane@example.com>, J\u{fc}rgen <j@example.com>",
+        "jane@example.com, J\u{fc}rgen <j@example.com>",
+        "J\u{fc}rgen; jane@example.com <j@example.com>",
+        "jane@example.com J\u{fc}rgen <j@example.com>",
+        // Spaces around the `@` are an old way to write an address.
+        "jane @ example.com, J\u{fc}rgen <j@example.com>",
+        "Jane <jane @ example.com> J\u{fc}rgen <j@example.com>",
+        // The same behind a comment or a quote that is left open.
+        "Jane (home <jane@example.com>, J\u{fc}rgen <j@example.com>",
+        "jane@example.com (work, J\u{fc}rgen <j@example.com>",
+        "(\") \"Jane <jane@example.com>, J\u{fc}rgen <j@example.com>",
+        // Two addresses with only a space between them.
+        "Jane <jane@example.com> eve@example.org",
+        "Jane <jane@example.com> \"eve\"@example.org",
+        "Jane <jane@example.com <eve@example.org>",
+        "jane@example.com Eve <eve@example.org>",
+        "jane@example.com eve@example.org",
     ] {
         for part in ["From", "To", "Cc"] {
             let mut msg = basic_message();
@@ -805,6 +825,13 @@ fn an_address_value_that_adds_or_swallows_a_recipient_is_refused() {
     for value in [
         "\"Doe, Jane\" <jane@example.com>",
         "M\u{fc}ller, Jan <jan@example.com>",
+        "\"M\u{fc}ller, <jan@example.org>\" <jan@example.com>",
+        "M\u{fc}ller (jan@example.org, <work>) <jan@example.com>",
+        "J\u{fc}rgen @ Work <j@example.com>",
+        "J\u{fc}rgen @work <j@example.com>",
+        "Jane @ Work <jane@example.com>",
+        "\"jane@example.com\" <jane@example.com>",
+        "\"j\u{fc}rgen@work\" <j@example.com>",
         "Jane <jane@example.com> (home, not work)",
         "\"a \\\" , b\" <jane@example.com>",
         "jane@[IPv6:2001:db8::1]",
@@ -813,6 +840,7 @@ fn an_address_value_that_adds_or_swallows_a_recipient_is_refused() {
         let mut msg = basic_message();
         msg.to = vec![value.to_string(), "next@example.com".to_string()];
         let text = String::from_utf8(msg.build().unwrap_or_else(|e| panic!("{value}: {e:?}"))).unwrap();
-        assert!(text.contains(", next@example.com\r\n"), "{text}");
+        // (a long header is folded)
+        assert!(text.replace("\r\n ", " ").contains(", next@example.com\r\n"), "{text}");
     }
 }
