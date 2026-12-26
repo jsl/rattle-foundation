@@ -118,10 +118,17 @@ open("touched", "w").close()
         with _cwd(self.root):
             code, _, err = run_cargo_rattle("import-bazel")
         self.assertEqual(code, 1, err)
-        for text in ("//:custom", "//ambiguous:both", "BUILD.bazel"):
+        for text in ("//:custom", "//ambiguous:both", str(self.root / "bad" / "BUILD.bazel")):
             self.assertIn(text, err)
         self.assertFalse((self.root / "touched").exists())
         self.assertFalse(self.manifest.exists())
+
+    def test_a_package_in_a_folder_called_target_is_named(self):
+        self.library("real", 'rattle_library(name="real")')
+        self.library("tools/target", 'rattle_library(name="hidden")')
+        crates, err = self.preview()
+        self.assertEqual(set(crates), {"real"})
+        self.assertIn(str(self.root / "tools" / "target" / "BUILD.bazel"), err)
 
     @unittest.skipIf(os.name == "nt", "making a link needs a privilege on Windows")
     def test_no_links_out_of_the_project_even_for_a_missing_destination(self):
