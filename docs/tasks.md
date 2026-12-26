@@ -41,7 +41,7 @@ A task that a member gave by hand, on the web instead of with `/assign`, has no 
 
 Put a line in the issue: `Files: stack/http/, docs/http.md` (folders end in `/`, `*` works). When you claim, the answer names held tasks and open pull requests that touch the same files, from the real file lists. This is a warning only: the claim stands, and you should talk to them. A task without a `Files:` line cannot be checked, so add one.
 
-A claim is refused when: the issue is closed, a tracking issue or already split, held, blocked, someone else has an open pull request that says `Fixes #N`, or you are over your limit.
+A claim is refused when: the issue is closed, a tracking issue or already split, held, blocked, someone else has an open pull request that says `Fixes #N`, or you are over your limit. Such a pull request no longer counts once it has had no update for 15 days or more.
 
 ## Limits
 
