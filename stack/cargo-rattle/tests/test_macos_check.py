@@ -11,6 +11,8 @@ Run: python3 -m unittest discover -s tests -p 'test_macos_check.py' -v
 
 import argparse
 import io
+import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -34,6 +36,7 @@ def fake_build(seen):
 
 class Project(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, RATTLE_STD=""))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -83,16 +86,162 @@ class CheckTests(Project):
         self.assertNotEqual(code, 0)
         self.assertIn("cannot find value", out + err)
 
-    def test_check_of_a_library_alone_says_why_not(self):
+    def new_library(self, name="tools"):
         with _cwd(self.tmp):
-            code, out, err = run_cargo_rattle("new", "--lib", "tools")
+            code, out, err = run_cargo_rattle("new", "--lib", name)
         self.assertEqual(code, 0, out + err)
+        return self.tmp / name
+
+    def test_check_of_a_library_alone_builds_then_discards_an_empty_program(self):
+        folder = self.new_library("rattle_check")  # the generated crate must get a different name
         seen = []
-        with mock.patch.object(m.Build, "run", fake_build(seen)), _cwd(self.tmp / "tools"):
-            code, out, err = run_cargo_rattle("check", "--compiler", str(self.package))
+
+        def run(job, command, *rest, **keywords):
+            if command[1] == "build":
+                root = command[command.index("--crate-name") + 1]
+                self.assertNotEqual(root, "rattle_check")
+                entry, = [word for word in command if word.startswith(root + "=")]
+                source, *needs = entry.split("=", 1)[1].split(",")
+                self.assertIn("rattle_check", needs)
+                self.assertEqual(Path(source).read_text(encoding="utf-8"), "fn main() {}\n")
+            return fake_build(seen)(job, command, *rest, **keywords)
+
+        with mock.patch.object(m.Build, "run", run), _cwd(folder):
+            code, out, err = run_cargo_rattle("check", "--lib", "--compiler", str(self.package), "-j2", "--release")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([c[1] for c in seen], ["build", "lint"])
+        self.assertEqual(seen[0][2:9], ["--unproved", "-O3", "--whole-program", "--target", "arm64-macos",
+                                         "--threads", "2"])
+        self.assertNotIn("--unchecked", seen[0])
+        self.assertIn("rattle_check=src/lib.rt,core,alloc,std", seen[0])
+        self.assertFalse((folder / seen[0][seen[0].index("--output") + 1]).parent.exists())
+        self.assertIn("nothing was proved", err)
+
+    def test_library_check_names_the_failed_crate_and_explains_a_cargo_dependency(self):
+        folder = self.new_library()
+        (folder / "Cargo.toml").write_text('[dependencies]\nextra-tools = "1"\n', encoding="utf-8")
+        failure = "error: nothing named `extra_tools` is in scope\n --> src/lib.rt:1:22\n"
+        with mock.patch.object(m.Build, "run", return_value=(1, "", failure)), _cwd(folder):
+            code, out, err = run_cargo_rattle("check", "--lib", "--compiler", str(self.package))
+        self.assertEqual(code, 101, out + err)
+        self.assertIn(failure, err)
+        self.assertIn("error: could not compile `tools`", err)
+        self.assertIn("help: `extra_tools` is listed in Cargo.toml", err)
+        self.assertNotIn("rattle_check", err)
+
+    def test_watch_reports_a_library_error_and_cleans_up_after_failure(self):
+        folder = self.new_library()
+        seen = []
+
+        def fail(job, command, *rest, **keywords):
+            seen.append(command)
+            return 1, "", "error: expected `u8`, found `bool`\n --> src/lib.rt:2:5\n"
+
+        with mock.patch.object(m.Build, "run", fail), _cwd(folder):
+            watch = m.Watch(self.namespace(), io.StringIO())
+            watch.cycle()
+        self.assertEqual([c[1] for c in seen], ["build"])
+        self.assertEqual(watch.result.verdict, "refused")
+        self.assertEqual(len(watch.result.errors), 1)
+        self.assertEqual(watch.result.errors[0]["place"], ("src/lib.rt", 2, 5))
+        self.assertFalse((folder / seen[0][seen[0].index("--output") + 1]).parent.exists())
+
+    def test_a_success_status_without_the_program_is_not_a_library_check(self):
+        folder = self.new_library()
+        for kind in ("absent", "empty", "directory"):
+            def incomplete(job, command):
+                output = Path(command[command.index("--output") + 1])
+                if kind == "empty":
+                    output.touch()
+                if kind == "directory":
+                    output.mkdir()
+                return 0, "", ""
+
+            with self.subTest(kind), mock.patch.object(m.Build, "run", incomplete), _cwd(folder):
+                code, out, err = run_cargo_rattle("check", "--compiler", str(self.package))
+                self.assertNotEqual(code, 0)
+                self.assertIn("made no program", out + err)
+
+    def test_library_check_preserves_features_and_a_program_already_covers_its_dependencies(self):
+        folder = self.new_library()
+        manifest = folder / "Rattle.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["features"] = {"default": ["a"], "a": [], "b": []}
+        data["crates"]["sample"] = {"path": "sample", "deps": ["std", "tools"]}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        (folder / "sample/src").mkdir(parents=True)
+        (folder / "sample/src/main.rt").write_text("fn main() {}\n", encoding="utf-8")
+        seen = []
+        args = ["--compiler", str(self.package), "--no-default-features", "-F", "b"]
+        with mock.patch.object(m.Build, "run", fake_build(seen)), _cwd(folder):
+            code, out, err = run_cargo_rattle("check", *args)
+            self.assertEqual(code, 0, out + err)
+            build, = [c for c in seen if c[1] == "build"]
+            self.assertIn("sample", build)
+            self.assertIn("tools/b", build)
+            seen.clear()
+            code, out, err = run_cargo_rattle("check", *args, "--lib", "--warnings", "allow")
+        self.assertEqual(code, 0, out + err)
+        build, = seen
+        self.assertIn("tools/b", build)
+        self.assertNotIn("tools/default", build)
+        self.assertNotIn("sample/b", build)
+        self.assertNotIn("--unchecked", build)
+
+    def test_a_library_check_validates_sources_before_compiling_even_without_lints(self):
+        folder = self.new_library()
+        seen = []
+        with mock.patch.object(m.Build, "run", fake_build(seen)), _cwd(folder), \
+                mock.patch.object(m, "plain_sources", side_effect=SystemExit("invalid source")) as guard:
+            code, out, err = run_cargo_rattle("check", "--lib", "--warnings", "allow", "--compiler", str(self.package))
         self.assertNotEqual(code, 0)
+        self.assertIn("invalid source", err)
+        self.assertEqual(guard.call_count, 1)
         self.assertEqual(seen, [])
-        self.assertIn("only together with a program", out + err)
+
+    def mixed_project(self, separate):
+        manifest = self.folder / "Rattle.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if separate:
+            for name in ("used", "unused"):
+                data["crates"][name] = {"path": name, "deps": ["std"]}
+                (self.folder / name / "src").mkdir(parents=True)
+            data["crates"]["hello"]["deps"].append("used")
+            (self.folder / "used/src/lib.rt").write_text("pub fn n() -> u8 { 42 }\n", encoding="utf-8")
+            (self.folder / "src/main.rt").write_text("fn main() -> u8 { used::n() }\n", encoding="utf-8")
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+        source = "unused/src/lib.rt" if separate else "src/lib.rt"
+        (self.folder / source).write_text("pub fn bug() -> u8 { false }\n", encoding="utf-8")
+
+        def run(job, command, *rest, **keywords):
+            if command[1] == "build" and any("=" + source + "," in word for word in command):
+                return 1, "", "error: expected `u8`, found `bool`\n --> %s:1:22\n" % source
+            return fake_build([])(job, command, *rest, **keywords)
+
+        return run
+
+    def test_check_finds_a_broken_second_library_that_the_program_does_not_use(self):
+        with mock.patch.object(m.Build, "run", self.mixed_project(True)), _cwd(self.folder):
+            for flags in ((), ("--lib",)):
+                code, out, err = run_cargo_rattle("check", *flags, "--compiler", str(self.package))
+                self.assertEqual(code, 101, out + err)
+                self.assertIn("unused/src/lib.rt", err)
+                # The temporary program checks one crate, or the entire package with --lib.
+                name = "hello" if flags else "unused"
+                self.assertIn("error: could not compile `%s`" % name, err)
+            for command in ("check", "build"):
+                code, out, err = run_cargo_rattle(command, "--bin", "hello", "--compiler", str(self.package))
+                self.assertEqual(code, 0, out + err)
+            code, out, err = run_cargo_rattle("build", "--compiler", str(self.package))
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("the build of a library", err)
+
+    def test_a_good_main_does_not_hide_a_broken_lib_in_the_same_crate(self):
+        with mock.patch.object(m.Build, "run", self.mixed_project(False)), _cwd(self.folder):
+            for command in ("check", "build"):
+                code, out, err = run_cargo_rattle(command, "--compiler", str(self.package))
+                self.assertEqual(code, 101, out + err)
+                self.assertIn("src/lib.rt", err)
 
     def test_the_build_of_a_library_is_still_refused_in_words(self):
         with _cwd(self.tmp):
@@ -101,6 +250,7 @@ class CheckTests(Project):
             code, out, err = run_cargo_rattle("build", "--compiler", str(self.package))
         self.assertNotEqual(code, 0)
         self.assertIn("a Mac", out + err)
+        self.assertIn("Use `cargo rattle check` or `watch` to check a library on its own", out + err)
 
     def test_watch_checks_as_check_does_and_says_nothing_is_proved(self):
         seen = []
@@ -128,6 +278,8 @@ class OneStepCommandTests(Project):
                 code, out, err = run_cargo_rattle(name, "--compiler", str(self.package))
                 self.assertNotEqual(code, 0)
                 self.assertIn("`cargo rattle %s` is not there on a Mac yet" % name, out + err)
+                self.assertNotIn("`cargo rattle check`", out + err)
+                self.assertNotIn("`watch`", out + err)
                 self.assertEqual(seen, [])
 
 

@@ -165,6 +165,23 @@ def check_syscall_verify(compiler, folder, args):
     print(f'syscall_verify {args[0]} OK', flush=True)
 
 
+def check_time_verify(compiler, folder, args):
+    """The time group: time, gettimeofday, settimeofday, clock_settime, times, utime, utimes, futimesat."""
+    lib = TESTS.parents[2] / 'library'
+    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
+              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
+              'std': ',core,os,access,heap,global,alloc'}
+    binary = folder / 'time_verify'
+    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
+            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
+            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
+            f'app={TESTS}/time_verify/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
+    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
+    if run.returncode != 0 or not run.stdout.endswith(b'time_verify ok\n'):
+        raise SystemExit(f'time_verify {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
+    print(f'time_verify {args[0]} OK', flush=True)
+
+
 def check_thread_stack(compiler, folder, args):
     """Stack sizes that a thread asks for, with the real library."""
     lib = TESTS.parents[2] / 'library'
@@ -495,6 +512,7 @@ def main():
             check_spawn_failure(compiler, Path(temp), args)
             check_sockets(compiler, Path(temp), args)
             check_syscall_verify(compiler, Path(temp), args)
+            check_time_verify(compiler, Path(temp), args)
             check_thread_stack(compiler, Path(temp), args)
             check_thread_leak(compiler, Path(temp), args)
             check_callbacks(compiler, Path(temp), args)

@@ -9,15 +9,17 @@ use crate::arm64::Width;
 use crate::data::{Interner, only_function};
 use crate::emit::{Home, atomic_width, compile_function, place_homes, read_variant, refuse_missing};
 use crate::arm64::{
-    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X15, X16, X17, X19, add_reg, adr,
-    b_cond, b_rel, blr, br, cmn_imm, cmp_imm, cmp_reg, csel, ldr_uoff, ldur, lsr_imm, mov_sp, movk, movz, str_uoff, stp_pre, sub_imm,
+    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X15, X16, X17, X19, add_imm, add_reg, adr,
+    b_cond, b_rel, blr, br, cmn_imm, cmp_imm, cmp_reg, csel, ldr_uoff, ldur, lsr_imm, mov_sp, movk, movn, movz, mul, str_uoff, stp_pre,
+    sub_imm,
     sub_sp_reg,
     sxt, uxt,
 };
 use crate::buf::{CodeBuf, FixupKind, IMPORT_POINTER, ItemKey, KIND_FOREIGN_ADAPTER, KIND_RUNTIME, MARKER_IMPORTS_START};
 use crate::darwin::{
-    darwin_value, lookup_syscall, CallKind, Translated, IMP_EXIT, IMP_EXIT_AT_ONCE, LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES,
-    NO_SUCH_NUMBER,
+    darwin_value, lookup_syscall, CallKind, Translated, IMP_CLOCK_SETTIME, IMP_EXIT, IMP_EXIT_AT_ONCE,
+    IMP_GETTIMEOFDAY, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES, IMP_UTIME, LIBSYSTEM_IMPORTS, MOST_BUFFERS,
+    MOST_BYTES, NO_SUCH_NUMBER,
 };
 use crate::linux_runtime::emit_spawn_dynamic;
 use crate::runtime::{emit_create_locals_key, emit_foreign_adapter, emit_forget_locals, emit_import_pointer, emit_syscall};
@@ -236,6 +238,53 @@ fn a_signal_that_wait4_gives_keeps_its_name_too() {
     assert_eq!(darwin_value(Translated::WaitSignal, 29), NO_SUCH_NUMBER); // SIGINFO
 }
 
+/// The calls that tell or set the time. Darwin numbers its clocks otherwise, its timeval is not
+/// Linux's, and it has no `futimesat` at all. Three of these cannot be told apart by the import they
+/// reach, so the instruction that does the work is named: take it out and this goes red, with no Mac.
+#[test]
+fn each_call_of_the_time_group_has_a_routine() {
+    for name in ["time", "times", "gettimeofday", "settimeofday", "clock_settime", "utime", "utimes",
+        "futimesat"] {
+        assert!(!matches!(lookup_syscall(name), CallKind::Enosys));
+        assert!(emit_syscall(name).failure().is_none());
+    }
+    // Darwin writes the four bytes of its own tv_usec at 8 and leaves the four above it; Linux's
+    // field is the eight bytes at 8. Loading four and storing eight makes the one the other, and the
+    // straight-through form, which reads eight where Darwin wrote four, must not be what is there.
+    let b = emit_syscall("gettimeofday");
+    assert!(has_word(&b, ldr_uoff(Width::B32, X10, X9, 2)));
+    assert!(has_word(&b, str_uoff(Width::B64, X10, X9, 1)));
+    assert!(!has_word(&b, ldr_uoff(Width::B64, X10, X9, 1)));
+    // `utimes` and `futimesat` are given microseconds and reach `utimensat`, which wants nanoseconds.
+    for name in ["utimes", "futimesat"] {
+        assert!(has_word(&emit_syscall(name), mul(X10, X10, X11)));
+    }
+    // Only clock 0 may be set, so every other number is refused outright, before the pointer is
+    // looked at. The table of `clock_gettime` must not stand in for that: it would carry Linux's
+    // REALTIME_COARSE (5) through to Darwin's settable REALTIME, and would write Darwin's 6 for
+    // clocks 1 and 7. Writing its no-such-number would be wrong in a quieter way, leaning on Darwin
+    // to reject clock 64 and answering EFAULT first when the timespec is null.
+    let b = emit_syscall("clock_settime");
+    assert!(!has_word(&b, movz(X0, NO_SUCH_NUMBER, 0)));
+    assert!(!has_word(&b, movz(X0, 6, 0)));
+    assert!(has_word(&b, movn(X0, 21, 0))); // -22, the refused clock and the ranges
+    assert!(has_word(&b, movn(X0, 13, 0))); // -14, the null timespec
+    // Linux holds `tz_minuteswest` to -900..900 and Darwin does not, so `settimeofday` widens the
+    // field with sign and tests the shifted value against the width of that range.
+    let b = emit_syscall("settimeofday");
+    assert!(has_word(&b, sxt(Width::B32, X10, X10)));
+    assert!(has_word(&b, add_imm(X10, X10, 900)));
+    assert!(has_word(&b, cmp_imm(X10, 1800)));
+    // The slot of each import has to hold the symbol it is named for: nothing else checks these,
+    // and a slot off by one would send `settimeofday` to `_time`, which answers a plain number.
+    assert!(LIBSYSTEM_IMPORTS[IMP_GETTIMEOFDAY as usize] == "_gettimeofday");
+    assert!(LIBSYSTEM_IMPORTS[IMP_SETTIMEOFDAY as usize] == "_settimeofday");
+    assert!(LIBSYSTEM_IMPORTS[IMP_CLOCK_SETTIME as usize] == "_clock_settime");
+    assert!(LIBSYSTEM_IMPORTS[IMP_TIME as usize] == "_time");
+    assert!(LIBSYSTEM_IMPORTS[IMP_TIMES as usize] == "_times");
+    assert!(LIBSYSTEM_IMPORTS[IMP_UTIME as usize] == "_utime");
+}
+
 #[test]
 fn each_call_that_starts_a_program_has_a_routine() {
     for name in ["fork", "execve", "wait4", "kill", "rt_sigaction", "rt_sigprocmask", "close_range_cloexec",
@@ -294,7 +343,8 @@ fn a_call_that_returns_an_int_is_tested_by_its_low_half() {
     for name in ["close", "dup", "dup2", "chdir", "fchdir", "fsync", "ftruncate", "mkdir", "rmdir", "mkdirat",
         "access", "chmod", "fchmod", "listen", "shutdown", "symlink", "link", "truncate", "chown", "fchown",
         "lchown", "renameat", "unlinkat", "flock", "bind", "connect", "socket", "setsockopt_reuseaddr", "open",
-        "fstat", "newfstatat", "kill", "clock_gettime"] {
+        "fstat", "newfstatat", "kill", "clock_gettime", "gettimeofday", "settimeofday", "clock_settime",
+        "utime", "utimes", "futimesat"] {
         assert!(!matches!(lookup_syscall(name), CallKind::Enosys));
         let b = emit_syscall(name);
         assert!(b.failure().is_none());
@@ -306,7 +356,7 @@ fn a_call_that_returns_an_int_is_tested_by_its_low_half() {
 /// error. (`mmap`, `getdirentries64`, `recvmsg` and the like are not routines of this table.)
 #[test]
 fn a_call_that_returns_a_size_or_an_offset_is_tested_as_a_whole() {
-    for name in ["read", "write", "pread64", "pwrite64", "readv", "writev", "lseek"] {
+    for name in ["read", "write", "pread64", "pwrite64", "readv", "writev", "lseek", "time", "times"] {
         let b = emit_syscall(name);
         assert!(b.failure().is_none());
         assert!(has_word(&b, cmn_imm(X0, 1)));
