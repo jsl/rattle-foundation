@@ -58,12 +58,12 @@ It lacks what is in the files, the values of `--env`, the files of `specs/` and 
 |---|---|
 | `crate`, `written_for`, `max_type_depth`, `compiler` | The program, the target that the verdict writes for, its limit, and the hash of the compiler's sources |
 | `theorems` | How many lines follow |
-| `one_target` | Whether the theorems name one target |
+| `one_target` | Whether the theorems name one target. It is `true`, since a verdict refuses a theorem that names another `target` than `x86_64-linux`, which is what the statement of every verdict is about. That needn't be `written_for` |
 | `dependents_agree` | Whether the theorems that read an interface of one crate read the same one. It doesn't say that this interface is of the source that the crate's own theorem is about |
 | `owners_agree` | Whether each interface that a theorem read is the one that its crate's own theorem gives: `false` if one differs, and `null` if none differs and a theorem doesn't say what it gives |
 | `gives` | The line `gives` of each theorem, in the same order: the `crate`, and the checksums of the `interface` and the `codegen_interface` that this theorem's own source gives, made again by the `theorem` step with its own options. They are the values that a dependent's `interfaces` and `codegen_interfaces` have, or `null` if the step could not make them. The `codegen_interface` is `null` too if the step was not given a `--codegen-interface` for each `--interface`, as for some crates of the library. A checksum finds damage and accidents. It is no digest, and it doesn't cover the interface file's first line |
 
-A verdict passes or fails whatever these lines say. It does fail if it can't write `OUTPUT.selections`, as it does for the list of its axioms when it has any, so that this compiler leaves no executable without the file.
+But for the `target` of each `selection`, a verdict passes or fails whatever these lines say. It does fail if it can't write `OUTPUT.selections`, as it does for the list of its axioms when it has any, so that this compiler leaves no executable without the file.
 
 Every step, whichever it is, first removes `OUTPUT.selections` beside the output that it is about to write, as it removes `OUTPUT.axioms`. So no list of an earlier verdict stays beside a newer file of this compiler. A compiler from before these lines doesn't know the file and leaves an old one where it is: `compiler` in the line `verdict` says which compiler wrote the list.
 

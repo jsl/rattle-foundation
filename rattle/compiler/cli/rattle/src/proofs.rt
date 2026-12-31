@@ -38,6 +38,10 @@ use types::Items;
 /// An interface with no records begins with its checksum, which ties it to the rest of its file.
 const CHECKSUM_BYTES: usize = 16;
 
+/// What the statement of every verdict is about, in the prover's `statement`: Linux's system calls and its loader on
+/// x86-64. It isn't the target that the program is written for, which is `arguments.is_windows`.
+const STATED_FOR: &str = "x86_64-linux";
+
 #[unconfined]
 pub fn logic(arguments: &Arguments<'_>) -> Result<(), String>
     panics_only_if { AnttMayPanic }
@@ -548,6 +552,13 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     }
 
     let (inputs, (made, names), untyped, proved) = read_theorem(arguments, &known, path)?;
+    // The types are checked for one target, and the theorem says which one its source was chosen for.
+    let chosen_for = selection::target_of(&names);
+    if chosen_for != header::target_name(arguments.is_windows) {
+        return Err(format!(
+            "error: {path} is the theorem of a source chosen for {chosen_for}, so its `typing` takes `--target {chosen_for}`"
+        ));
+    }
     let theorem = prover
         .check_typing(
             untyped,
@@ -630,11 +641,10 @@ fn read_theorems(
 ) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredNames>), String> {
     let (mut made_from, mut crates, mut proved) = (Vec::new(), Vec::new(), Vec::new());
     let (mut ids, mut selections) = (Ids::new(), Vec::new());
-    for file in pool.map(
-        &arguments.inputs,
-        |path| read_theorem(arguments, known, path),
-    ) {
+    let files = pool.map(&arguments.inputs, |path| read_theorem(arguments, known, path));
+    for (path, file) in arguments.inputs.iter().zip(files) {
         let (inputs, (made, names), layers, interface) = file?;
+        check_chosen_for(path, selection::target_of(&names))?;
         ids.add_all(made.into_vec())?;
         selections.push(names);
         made_from.push(inputs);
@@ -646,6 +656,18 @@ fn read_theorems(
         inputs.check_interfaces(path, &made_from)?;
     }
     Ok((all_layers(crates), proved, ids, selections))
+}
+
+/// antt would take the theorem of a source chosen for another target, since it is given no target to compare.
+#[never_panics]
+fn check_chosen_for(path: &str, target: &str) -> Result<(), String> {
+    let stated = STATED_FOR;
+    if target == stated {
+        return Ok(());
+    }
+    Err(format!(
+        "error: {path} is the theorem of a source chosen for `{target}`, and a verdict is about `{stated}`; prove that crate again with `--target {stated}`"
+    ))
 }
 
 /// For a program that calls foreign code.

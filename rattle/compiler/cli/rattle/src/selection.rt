@@ -4,9 +4,9 @@
 //! Names what a step chose of a crate: its target, conditions, options, files and interfaces. `docs/CONTRACTS-JSON.md`
 //! has the format.
 //!
-//! A theorem carries it beside what antt checks, and a verdict repeats it. No proof covers it, nothing here decides
-//! anything, and it holds nothing of what is in the sources: this text adds one reason for a proof's file to change,
-//! a change of one of these names, and no other.
+//! A theorem carries it beside what antt checks, and a verdict repeats it. No proof covers it, and it holds nothing of
+//! what is in the sources: this text adds one reason for a proof's file to change, a change of one of these names, and
+//! no other. Only its target decides anything: `typing` and `verdict` refuse a theorem that names another than theirs.
 
 use crate::contract_list::json::{Object, quoted};
 use crate::contract_list::places::Texts;
@@ -137,6 +137,12 @@ fn listed(it: &Summed) -> String {
         .end()
 }
 
+/// Of the source that a theorem is about.
+#[never_panics]
+pub fn target_of(names: &StoredNames) -> &str {
+    names.0.0.1.as_str()
+}
+
 #[never_panics]
 pub fn text_of(selection: &StoredSelection) -> String {
     as_text(&selection.0.0)
@@ -193,21 +199,14 @@ pub fn looked_at(arguments: &Arguments<'_>, session: &Session, absent: &[String]
 /// The verdict's own line, those of its theorems as they are, and what to tell the user of them.
 #[never_panics]
 pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, Vec<&'static str>) {
-    let (mut targets, mut notes) = (Vec::new(), Vec::new());
+    let mut notes = Vec::new();
     let (mut interfaces, mut codegen_interfaces) = (Vec::new(), Vec::new());
     let (mut gives, mut given) = (Vec::new(), BTreeMap::new());
-    for (((_, target), (types, code)), ((text, krate), sums)) in theorems {
+    for ((_, (types, code)), ((text, krate), sums)) in theorems {
         gives.push(as_text(text));
         given.insert(krate.as_str(), sums);
-        if !targets.contains(&target.as_str()) {
-            targets.push(target.as_str());
-        }
         interfaces.push(types);
         codegen_interfaces.push(code);
-    }
-    let has_one_target = targets.len() <= 1;
-    if !has_one_target {
-        notes.push("the theorems of this verdict name more than one target");
     }
     let do_agree = agree(&interfaces) && agree(&codegen_interfaces);
     if !do_agree {
@@ -224,7 +223,8 @@ pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, 
         .number("max_type_depth", arguments.limits.max_type_depth() as usize)
         .json("compiler", &quoted(header::source_hash()))
         .number("theorems", theorems.len())
-        .flag("one_target", has_one_target)
+        // A verdict refuses theorems that name another target than its own.
+        .flag("one_target", true)
         .flag("dependents_agree", do_agree)
         .json_or_null("owners_agree", owners_agree.map(|it| String::from(if it { "true" } else { "false" })))
         .list("gives", &gives)
