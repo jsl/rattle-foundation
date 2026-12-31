@@ -1621,8 +1621,12 @@ files:
   - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198); `Session::configuration`, for the same step to list the conditions of `cfg` that hold (#720)"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say that the conditions of `cfg` in the contract list are those of its own run, and that no verdict records them (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "An `--untracked` step has the interfaces' own checksums too, and none of whole files (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The module `selection` (#720)"}
   - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "`steps::sum_of` has a new name (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "`Module::is_left_out` is public, for the selection to say it (#720)"}
+  - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`missing`: the paths that had no file (#720)"}
+  - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `missing` (#720)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `contract_list_test` (#198)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Link the page of `cargo rattle contracts` (#198)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say that cargo rattle prove puts the numbers of a refused goal in the user's names, and that --run-values runs the function on them; `repr(packed)` is no longer listed as missing (#229)"}

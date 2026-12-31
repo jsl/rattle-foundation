@@ -24,6 +24,7 @@ mod lint;
 mod notes;
 mod proofs;
 mod proved;
+mod selection;
 mod sources;
 mod testing;
 

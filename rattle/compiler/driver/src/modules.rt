@@ -143,7 +143,7 @@ impl Module {
     }
 
     /// Whether it starts with a false `#![cfg(..)]`.
-    pub(crate) fn is_left_out(&self) -> bool {
+    pub fn is_left_out(&self) -> bool {
         self.contents.is_left_out
     }
 

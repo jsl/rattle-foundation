@@ -1,0 +1,143 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Names what a step chose of a crate: its target, conditions, options, files and interfaces. `docs/CONTRACTS-JSON.md`
+//! has the format.
+//!
+//! No proof covers it, nothing here decides anything, and it holds nothing of what is in the sources.
+
+use crate::contract_list::json::Object;
+use crate::contract_list::places::Texts;
+use base::{IdVec, Name};
+use cli::arguments::{Arguments, has_name};
+use cli::disk::Summed;
+use driver::{Session, Tests};
+use encoding::SharedBytes;
+
+/// By crate, in the order of the options.
+type Checksums = IdVec<(), (Name, u64)>;
+
+/// The text, the target that it names, and the checksums that it has of the interfaces and the codegen interfaces.
+pub type StoredSelection = ((SharedBytes, Name), (Checksums, Checksums));
+
+/// The parts that the list of contracts has on its first line too. They come from the session that read the crate, and
+/// are not worked out again from the options.
+#[derive(Drop)]
+pub struct Read {
+    pub target: &'static str,
+    pub has_tests: bool,
+    pub conditions: Vec<String>,
+    /// Each as an object.
+    pub files: Vec<String>,
+}
+
+#[never_panics]
+pub fn read_by(session: &Session, texts: &Texts<'_>) -> Read {
+    let configuration = session.configuration();
+    let mut files = Vec::new();
+    for text in texts.all() {
+        if let Some((path, module)) = text.file() {
+            files.push(Object::new().text("path", path).text_or_null("module", module).end());
+        }
+    }
+    Read {
+        target: name_of(configuration.is_windows),
+        has_tests: configuration.tests == Tests::Kept,
+        conditions: configuration.settings(),
+        files,
+    }
+}
+
+#[never_panics]
+fn name_of(is_windows: bool) -> &'static str {
+    if is_windows { "x86_64-windows" } else { "x86_64-linux" }
+}
+
+/// Call this before the session gives its definitions away. `summed` is what came with the session.
+#[never_panics]
+pub fn new(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>, summed: &[Summed]) -> StoredSelection {
+    let read = read_by(session, texts);
+    let mut left_out = Vec::new();
+    for (position, module) in session.modules().iter().enumerate() {
+        if module.is_left_out() && session.is_declared(position) {
+            left_out.push(String::from(module.path()));
+        }
+    }
+
+    let (mut interfaces, mut codegen_interfaces) = (Checksums::new(), Checksums::new());
+    for (position, it) in summed.iter().enumerate() {
+        let list = if position < arguments.interfaces.len() { &mut interfaces } else { &mut codegen_interfaces };
+        list.push((it.krate.clone(), it.of_contents));
+    }
+
+    let text = Object::line("selection")
+        .text("crate", arguments.crate_name)
+        .text("target", read.target)
+        .flag("tests", read.has_tests)
+        .texts("cfg", &read.conditions)
+        .list("files", &read.files)
+        .texts("left_out", &left_out)
+        .json("options", &options_of(arguments, session))
+        .list("interfaces", &listed(&interfaces))
+        .list("codegen_interfaces", &listed(&codegen_interfaces))
+        .end();
+    (
+        (SharedBytes::from_vec(text.into_bytes()), Name::new(read.target)),
+        (interfaces, codegen_interfaces),
+    )
+}
+
+/// Those that change what the crate means, and that `cfg` can't ask for. An `--env` has only its name here, since its
+/// value may be a secret.
+#[never_panics]
+fn options_of(arguments: &Arguments<'_>, session: &Session) -> String {
+    let configuration = session.configuration();
+    let mut names = Vec::new();
+    for (name, _) in &configuration.variables {
+        names.push(name.clone());
+    }
+    names.sort();
+    names.dedup();
+    Object::new()
+        .number("edition", configuration.edition as usize)
+        .texts("env", &names)
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        // The one limit on work that can change a statement without a word.
+        .number("max_implied_bounds", arguments.effort().max_implied_bounds)
+        .flag("checks", configuration.has_checks)
+        .flag("lossy_casts", configuration.has_lossy_casts)
+        .flag("library", has_name(&arguments.library_crates, arguments.crate_name))
+        .end()
+}
+
+#[never_panics]
+fn listed(sums: &Checksums) -> Vec<String> {
+    let mut all = Vec::new();
+    for (krate, sum) in sums.as_slice() {
+        all.push(Object::new().text("crate", krate.as_str()).text("checksum", &format!("{sum:016x}")).end());
+    }
+    all
+}
+
+#[never_panics]
+pub fn text_of(selection: &StoredSelection) -> String {
+    String::from(std::str::from_utf8(selection.0.0.as_slice()).unwrap_or(""))
+}
+
+/// What the loader looked at and `selection` leaves out: files that are no part of the crate, and paths that had no
+/// file. An edit that changes no result can change these, such as a comment that names an `include_str!`, so they are
+/// in no theorem.
+#[never_panics]
+pub fn looked_at(arguments: &Arguments<'_>, session: &Session, absent: &[String]) -> String {
+    let mut others = Vec::new();
+    for (position, module) in session.modules().iter().enumerate() {
+        if !session.is_declared(position) {
+            others.push(String::from(module.path()));
+        }
+    }
+    Object::line("looked-at")
+        .text("crate", arguments.crate_name)
+        .texts("other_files", &others)
+        .texts("absent", absent)
+        .end()
+}

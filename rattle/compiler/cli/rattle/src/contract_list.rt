@@ -8,15 +8,17 @@
 //! the list.
 
 mod functions;
-mod json;
+pub mod json;
 mod names;
-mod places;
+pub mod places;
 mod reads;
 mod structs;
 
 use base::ItemId;
 use cli::arguments::Arguments;
-use cli::steps::{check_layouts, open_lazily};
+use crate::selection;
+use cli::disk::Summed;
+use cli::steps::{check_layouts, open_lazily_summed};
 use cli::{disk, render};
 use driver::{Session, Tests};
 use json::Object;
@@ -33,16 +35,18 @@ const VERSION: &str = "1";
 #[never_panics]
 #[unconfined]
 pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
-    let session = resolved(arguments, arguments.tests, pool)?;
+    let (session, summed) = resolved(arguments, arguments.tests, pool)?;
+    // Before another session reads anything.
+    let absent = files::missing();
     let shipped = match arguments.tests {
         Tests::Erased => None,
-        _ => Some(ids_of(&resolved(arguments, Tests::Erased, pool)?)),
+        _ => Some(ids_of(&resolved(arguments, Tests::Erased, pool)?.0)),
     };
     let mut shown = HashSet::new();
     for &id in Interface::new(session.definitions(), pool).ids() {
         shown.insert(id);
     }
-    let list = list_of(arguments, &session, &shipped, &shown)?;
+    let list = list_of(arguments, &session, &summed, &absent, &shipped, &shown)?;
     // The process is about to exit, so freeing this would only waste time.
     std::mem::forget(session);
     disk::write(arguments.output, list.as_bytes())
@@ -50,12 +54,12 @@ pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
 
 #[never_panics]
 #[unconfined]
-fn resolved(arguments: &Arguments<'_>, tests: Tests, pool: &Pool) -> Result<Session, String> {
-    let mut session = open_lazily(arguments, tests, pool)?;
+fn resolved(arguments: &Arguments<'_>, tests: Tests, pool: &Pool) -> Result<(Session, Vec<Summed>), String> {
+    let (mut session, summed) = open_lazily_summed(arguments, tests, pool)?;
     let outcome = session.resolve(pool);
     check_layouts(arguments, &session)?;
     match outcome {
-        Ok(()) => Ok(session),
+        Ok(()) => Ok((session, summed)),
         Err(errors) => Err(render::errors(&session, &errors)),
     }
 }
@@ -86,6 +90,8 @@ struct Crate<'a> {
 fn list_of(
     arguments: &Arguments<'_>,
     session: &Session,
+    summed: &[Summed],
+    absent: &[String],
     shipped: &Option<HashSet<ItemId>>,
     shown: &HashSet<ItemId>,
 ) -> Result<String, String> {
@@ -127,6 +133,11 @@ fn list_of(
     let structs = structs::lines(krate, mentioned);
 
     let mut out = crate_line(arguments, session, &texts);
+    let selection = selection::new(arguments, session, &texts, summed);
+    for line in [selection::text_of(&selection), selection::looked_at(arguments, session, absent)] {
+        out.push('\n');
+        out.push_str(&line);
+    }
     let (structs_count, functions_count) = (structs.len(), lines.len());
     for line in structs.iter().chain(lines.iter()) {
         out.push('\n');
@@ -145,12 +156,9 @@ fn list_of(
 
 #[never_panics]
 fn crate_line(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>) -> String {
-    let (mut files, mut included) = (Vec::new(), Vec::new());
+    let (read, mut included) = (selection::read_by(session, texts), Vec::new());
     for text in texts.all() {
-        if let Some((path, module)) = text.file() {
-            files.push(Object::new().text("path", path).text_or_null("module", module).end());
-            included.extend_from_slice(text.included());
-        }
+        included.extend_from_slice(text.included());
     }
     let mut marks = Vec::new();
     if let Some(root) = session.modules().first() {
@@ -166,12 +174,12 @@ fn crate_line(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>) -
     }
     Object::line("crate")
         .text("crate", arguments.crate_name)
-        .text("target", if arguments.is_windows { "x86_64-windows" } else { "x86_64-linux" })
-        .flag("tests", !matches!(arguments.tests, Tests::Erased))
-        .texts("cfg", &session.configuration().settings())
+        .text("target", read.target)
+        .flag("tests", read.has_tests)
+        .texts("cfg", &read.conditions)
         .texts("marks", &marks)
         .flag("unconfined", session.definitions().is_unconfined())
-        .list("files", &files)
+        .list("files", &read.files)
         .texts("included_files", &included)
         .list("built_in_reads", &reads::list(texts))
         .end()

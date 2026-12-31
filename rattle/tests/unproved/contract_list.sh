@@ -51,10 +51,40 @@ copy() {
 
 copy whole
 contracts whole list.jsonl
-diff "$here/contract_list/expected.jsonl" list.jsonl > difference || {
+# Two lines aren't in the expected list, since they have the checksums of the library's interfaces or belong with those.
+grep -v '^{"reason":"\(selection\|looked-at\)"' list.jsonl > stable.jsonl
+diff "$here/contract_list/expected.jsonl" stable.jsonl > difference || {
     cut -c1-400 difference
-    fail "the list differs from contract_list/expected.jsonl; if that is meant, copy $PWD/list.jsonl over it"
+    fail "the list differs from contract_list/expected.jsonl; if that is meant, copy $PWD/stable.jsonl over it"
 }
+
+# The line of the selection has the same names as that of the crate, each interface in the order of the options, and
+# nothing of a file's text. `looked-at` has what an edit can change without changing the crate.
+part() {
+    grep "^{\"reason\":\"$1\"" "$2"
+}
+selection=$(part selection list.jsonl)
+[[ $(grep -c '^{"reason":"selection"' list.jsonl) == 1 && $(grep -c '^{"reason":"looked-at"' list.jsonl) == 1 ]]
+crate_line=$(head -n 1 list.jsonl)
+[[ $selection == '{"reason":"selection","version":1,'"$(sed -E 's/^.*("crate":"one_of_each",.*"cfg":\[.*\]),"marks":.*$/\1/' <<< "$crate_line")"',"files":'* ]] ||
+    fail "the selection doesn't start as the line of the crate does"
+files=$(sed -E 's/^.*"files":(\[.*\]),"included_files":.*$/\1/' <<< "$crate_line")
+[[ $selection == *'"files":'"$files"',"left_out":[],"options":{"edition":2024,"env":[],"max_type_depth":128,'* ]] ||
+    fail "the selection has other files than the line of the crate, or other options than were given"
+[[ $(sed 's/^.*,"interfaces"://; s/,"codegen_interfaces":.*//' <<< "$selection" | grep -o '"crate":"[a-z]*"' | cut -d'"' -f4 | paste -sd' ') == \
+    "${crates[*]}" ]] || fail "the selection's interfaces aren't those that were given, in their order"
+
+copy commented
+echo '// not a call: include_str!("nowhere.txt")' >> commented/src/marks.rt
+contracts commented commented.jsonl
+[[ $(part selection commented.jsonl) == "$selection" ]] || fail "a comment changed the selection"
+part looked-at commented.jsonl | grep -q '"src/nowhere.txt"'
+for option in "--tests" "--edition one_of_each/2021" "--env one_of_each/A=secret" "--max-type-depth 100" "--target x86_64-windows"; do
+    # shellcheck disable=SC2086 # an option and its value
+    contracts whole other.jsonl $option
+    [[ $(part selection other.jsonl) != "$selection" ]] || fail "the selection is the same with $option"
+    ! part selection other.jsonl | grep -q secret || fail "the selection has the value of an \`--env\`"
+done
 
 # Every place of a clause starts at its keyword and ends after its brace, or is a macro's call.
 count=0
