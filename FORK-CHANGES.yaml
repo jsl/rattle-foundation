@@ -1621,6 +1621,7 @@ files:
   - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198); `Session::configuration`, for the same step to list the conditions of `cfg` that hold (#720)"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say that the conditions of `cfg` in the contract list are those of its own run, and that no executable records them, and what `OUTPUT.selections` says beside a verdict (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A theorem names the selection that it read, and a verdict writes those of its theorems beside its file (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "The list of a theorem says what the theorem leaves out (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "An `--untracked` step has the interfaces' own checksums too, and none of whole files (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The module `selection` (#720)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `proofs::list_selections` may do (#720)"}

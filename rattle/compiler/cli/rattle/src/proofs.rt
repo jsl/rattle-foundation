@@ -434,6 +434,10 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
             { sources.render(&errors) },
         );
 
+    if let (Some(lines), Ok(Some((theorem, _)))) = (&mut hashed, &proved) {
+        lines.push(hashes::left_out(arguments, &mir, theorem));
+    }
+
     // The process is about to exit, so freeing these would only waste time.
     std::mem::forget(sources);
     std::mem::forget((bodies, mir, batches, session));

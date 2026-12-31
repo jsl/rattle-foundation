@@ -17,7 +17,8 @@ use codegen::Unit;
 use driver::Session;
 use mir_hash::{HashedItem, Hashes};
 use pool::Pool;
-use prover::Verdict;
+use prover::{Layers, Verdict};
+use std::collections::HashSet;
 use types::ItemKind;
 
 /// Does the `mir` step too. The list is written last, so that it is never there without the MIR that it names; `run`
@@ -118,6 +119,45 @@ pub fn of_theorem(session: &Session, mir: &Unit, sources: &Sources<'_>) -> Vec<S
     }
     add_items(&mut lines, &Hashes::of(std::slice::from_ref(mir)));
     lines
+}
+
+/// Those of the crate's items that its theorem is not about, and the options that can leave one out. The step passes with
+/// them, and a verdict refuses a program that needs one.
+#[never_panics]
+pub fn left_out(arguments: &Arguments<'_>, mir: &Unit, theorem: &Layers) -> String {
+    let (lower, upper) = theorem;
+    let mut proved = HashSet::new();
+    for layer in lower.as_slice().iter().chain(std::slice::from_ref(upper)) {
+        for id in layer.mir().ids() {
+            proved.insert(id);
+        }
+    }
+    let (mut functions, mut declarations) = (Vec::new(), Vec::new());
+    for it in mir.functions() {
+        if !proved.contains(&it.id()) {
+            functions.push(String::from(it.name().as_str()));
+        }
+    }
+    for it in mir.declarations() {
+        if !proved.contains(&it.id()) {
+            declarations.push(String::from(it.name().as_str()));
+        }
+    }
+    Object::line("left-out")
+        .texts("functions", &functions)
+        .texts("declarations", &declarations)
+        .texts("only", &owned(&arguments.only))
+        .texts("unproved_modules", &owned(&arguments.unproved_modules))
+        .end()
+}
+
+#[never_panics]
+fn owned(words: &[&str]) -> Vec<String> {
+    let mut all = Vec::new();
+    for word in words {
+        all.push(String::from(*word));
+    }
+    all
 }
 
 /// The items that a verdict holds, which are a part of each crate's. For an `asm fn` that is a stub, and not what `mir` writes.

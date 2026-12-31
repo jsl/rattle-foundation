@@ -73,9 +73,11 @@ Every step, whichever it is, first removes `OUTPUT.selections` beside the output
 
 | Step | Its lines |
 |---|---|
-| `theorem` | `source`, for its files of `specs/` and `proofs/` too, as `kind` `antt`; then a line `mir-item` for each item of the crate's MIR, and `mir-items` with `items`, how many, and `hash`, as the line `mir` below has them |
+| `theorem` | `source`, for its files of `specs/` and `proofs/` too, as `kind` `antt`; then a line `mir-item` for each item of the crate's MIR, and `mir-items` with `items`, how many, and `hash`, as the line `mir` below has them; then `left-out`, below |
 | `typing` | `read`, for the theorem that it was given, with `path`, `bytes` and `sha256` |
 | `verdict` | the same two for the items that the verdict holds, which are a part of each crate's, and of an `asm fn` hold a stub; then `read` for each theorem that it was given, in order |
+
+A `theorem` step passes with parts of its crate unproved, and `left-out` says which: `functions` and `declarations` are the paths of those items of the lines `mir-item` that the theorem is not about, and `only` and `unproved_modules` are the options `--only` and `--unproved-module` of the step. An honest crate can have some in both lists, such as a tuple's drop, which has no contract, and a private constant that nothing uses. A verdict refuses a program that needs an item that is left out. A list without this line is of an older compiler and says nothing of it.
 
 The last line has the step's name as its `reason`, and `crate`, `lines` (how many came before), `output` (`bytes` and `sha256` of the file that the step wrote) and `compiler`. Without it, the file was cut off. A step that fails leaves no such file, and removes an earlier one. A verdict with an `--image` refuses the option.
 
