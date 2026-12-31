@@ -1643,6 +1643,10 @@ files:
   - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`missing`: the paths that had no file (#720)"}
   - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `missing` (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A verdict refuses a theorem whose `selection` names another target than its statement's (#720)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `targets` exercises refusals for mixed-target inputs (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A step that proves refuses an interface that was made for another target (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`Arguments::checks_proofs`, for that refusal (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`check_for_proof`, the refusal of a file that was made for another target (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/contract_list/functions.rt", "change": "edited", "why": "Say that a function is an `asm fn` (#720)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `contract_list_test` (#198)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Link the page of `cargo rattle contracts` (#198)"}

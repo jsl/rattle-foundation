@@ -569,7 +569,9 @@ fn read_interfaces(
     pool: &Pool,
 ) -> Result<Vec<Interface>, String> {
     let mut interfaces = Vec::new();
-    let outcomes = pool.map(&arguments.interfaces, |path| read_interface(path, decoding));
+    let outcomes = pool.map(&arguments.interfaces, |path| {
+        read_interface(arguments, path, decoding)
+    });
     for (outcome, path) in outcomes.into_iter().zip(&arguments.interfaces) {
         let (versions, interface, sum) = outcome?;
         used.add_dependency(&versions);
@@ -586,17 +588,28 @@ fn read_interfaces(
 
 #[unconfined]
 fn read_interface(
+    arguments: &Arguments<'_>,
     path: &str,
     decoding: Decoding,
 ) -> Result<(Versions, Interface, Summed), String> {
     let file = disk::read(path)?;
-    let sum = sum_of(path, &file, Kind::Interface, decoding)?;
+    let sum = sum_of(arguments, path, &file, Kind::Interface, decoding)?;
     let (versions, interface) = disk::interface_in(path, file)?;
     Ok((versions, interface, sum))
 }
 
-fn sum_of(path: &str, file: &[u8], kind: Kind, decoding: Decoding) -> Result<Summed, String> {
-    Summed::new(path, file, kind, matches!(decoding, Decoding::Summed))
+fn sum_of(
+    arguments: &Arguments<'_>,
+    path: &str,
+    file: &[u8],
+    kind: Kind,
+    decoding: Decoding,
+) -> Result<Summed, String> {
+    let sum = Summed::new(path, file, kind, matches!(decoding, Decoding::Summed))?;
+    if arguments.checks_proofs() {
+        header::check_for_proof(path, sum.target, header::target_name(arguments.is_windows))?;
+    }
+    Ok(sum)
 }
 
 #[unconfined]
@@ -609,7 +622,7 @@ fn read_codegen_interfaces(
     let mut interfaces = Vec::new();
     for path in &arguments.codegen_interfaces {
         let file = disk::read(path)?;
-        sums.push(sum_of(path, &file, Kind::CodegenInterface, decoding)?);
+        sums.push(sum_of(arguments, path, &file, Kind::CodegenInterface, decoding)?);
         let (versions, layouts) = layouts_in(path, file, decoding)?;
         used.add_dependency(&versions);
         interfaces.push(layouts);

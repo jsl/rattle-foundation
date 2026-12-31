@@ -53,7 +53,7 @@ pub type MadeWith = (bool, IdVec<(), Name>);
 
 /// For an interface or a codegen interface, whose first line names the target that it was made for, unless that is the
 /// default. After the versions it has what it was made with. The checksum at the end of the file covers neither. No step
-/// refuses a file for them.
+/// refuses a file for what it was made with, and [`check_for_proof`] does for the target.
 pub fn of_interface(kind: Kind, target: &str, made_with: &MadeWith, versions: Versions) -> Vec<u8> {
     let is_default = TARGETS.first().is_some_and(|it| it.0 == target);
     let mut file = if is_default {
@@ -90,6 +90,16 @@ pub fn made_with(file: &[u8]) -> Option<MadeWith> {
 pub fn target_of(file: &[u8], kind: Kind) -> &'static str {
     let found = Header::split(file).and_then(|(header, _)| made_for(kind, header.kind));
     found.unwrap_or("")
+}
+
+/// A crate's proof is about one target, and an interface that was made for another can have other items and constants.
+pub fn check_for_proof(path: &str, made_for: &str, target: &str) -> Result<(), String> {
+    if made_for == target {
+        return Ok(());
+    }
+    Err(format!(
+        "error: {path} was made for `{made_for}`, and this proof is about `{target}`; make it again with `--target {target}`"
+    ))
 }
 
 fn with_word(word: &str, versions: Versions) -> Vec<u8> {

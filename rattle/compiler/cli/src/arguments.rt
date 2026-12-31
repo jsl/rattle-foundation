@@ -806,6 +806,14 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    /// Whether the step makes or checks a proof.
+    pub fn checks_proofs(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
+        )
+    }
+
     fn check_processor(&self) -> Result<(), String> {
         let is_used = matches!(self.step, Step::Theorem | Step::Verdict) && self.image.is_none();
         if self.uses_avx512 && !is_used {
