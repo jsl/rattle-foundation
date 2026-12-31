@@ -918,6 +918,19 @@ A crate that `status` does not call `proved` shows what was listed in the last p
 
 With `--json`, each crate has `selection`. Its `not_listed` is `null`, `"no-record"` or `"no-proofs-here"` (each with a `reason`; the second is on a system where `prove` does not run, and no line then sends the reader to it), `"no-listings"`, `"unreadable-listings"` or `"no-entry"`. Its `entries` has `without_tests` and `with_tests`, each with a `state`: `listed` (under a verdict that counts), `earlier` (listed, and under none now), or `failed`, `unusable` or `absent`, which have a `why`. The first two have `target`, `tests`, `cfg` (`null` where the compiler wrote none), `files` and `included_files`. `selection_says` holds the sentence that ends the report.
 
+**What the theorem names.** A theorem names what its own command read, in one line of text, and the program's verdict repeats the lines of its theorems in `NAME.verdict.selections`. `prove` reads that file in the same run and keeps the lines of the project's crates as they are. `status` compares the line of a crate's theorem with the line `selection` of its listing without tests, byte for byte, and prints one more line under the selection. `theorem_selection` in the JSON has an entry for each program above the crate, with `program` and `state`:
+
+| `state` | When |
+|---|---|
+| `same` | The lines are equal, and the verdict counts |
+| `earlier` | They were equal in the last proof run, and no verdict of the crate counts now |
+| `differs` | They are not. `key` is the first key that differs, with its value in `theorem` and in `listing` |
+| `no-statement` | The compiler that made the proof names no selection in its theorems |
+| `unusable` | The verdict's file is cut short, has lines of other crates or can't be read (`why`) |
+| `not-compared` | `why` says for which reason: a library proved alone, results of `--proved`, no usable listing, or a record of an older `cargo rattle` |
+
+`disagree` names a flag of the verdict's own line that is not true: `one_target` or `dependents_agree`. The proof with the tests is not compared, since no verdict reads it. A line names files and settings. It has no file's contents, no value of an `--env`, no file of `specs/` or `proofs/`, and none that an `include_str!` read. It changes no crate's state.
+
 `prove` asks the compiler which functions are foreign. `status` starts no compiler: it finds them by reading the source, which can miss some, and says so (`--json`: `assumptions_found_by` is `"source scan"`).
 
 What it cannot see, it says: a function that a macro writes is not listed (the crate's line counts the macros), and `#[test]` functions are counted apart. It does not say which functions the tests run, because nothing here runs them to find out.

@@ -71,6 +71,7 @@ class NetworkPaths(unittest.TestCase):
                       "_compiler_facts",  # the sums of the compiler, written by cargo-rattle itself in the user's own folder
                       "take_entry",  # the kept result of a library, in the folder of `--proved`: it opens only names that `prove`
                       # makes itself, and refuses an entry that lists others
+                      "_line_of_names",  # a line that the compiler wrote of what a theorem or a list read
                       "restore"}  # the seal of a kept proof cache: written by `prove` itself, in the user's own folder
 
     def test_no_manifest_is_read_in_a_way_that_skips_the_check(self):

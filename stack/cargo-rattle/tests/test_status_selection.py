@@ -263,7 +263,9 @@ class Size(SelectionBase):
         self.verdict()
         record = self.stored_record()
         listings = len(json.dumps(record["listings"], separators=(",", ":")))
-        whole = self.stored().stat().st_size  # what `status` reads
+        whole = json.loads(self.stored().read_text())  # what `status` reads, less what is dropped before the lists are
+        del whole["record"]["selections"]
+        whole = len(cargo_rattle._record_text(whole["project"], whole["record"]))
         real = cargo_rattle.Prove.with_listings
         for name, most, fits in (("_LISTINGS_BYTES", listings, True), ("_LISTINGS_BYTES", listings - 1, False),
                                  ("_PROVE_KIT_TEXT", whole, True), ("_PROVE_KIT_TEXT", whole - 1, False)):

@@ -10805,8 +10805,8 @@ _LISTING_WHY = {
 _CONTRADICTION = "contradiction"  # a word of the reader's own for `unusable`: no record holds it
 _SELECTION_SAYS = (
     "a selection here is what the compiler's `contract-list` wrote, in a run of its own, over the copy of the sources "
-    "that the proof steps were given: it does not say what a proof step read, and two equal lists do not make two "
-    "builds the same program")
+    "that the proof steps were given, and what a theorem names as read. It has the names of files and settings, not the "
+    "files' contents nor the values of `--env`, and two equal selections do not make two builds the same program")
 
 
 def _unusable(why):
@@ -10954,6 +10954,153 @@ def _selection_lines(selection):
             out += ["  %s (included)" % q(path, 200) for path in included]
         shown.append((files, included))
     return out
+
+
+# What `prove` keeps of the selections that the theorems name, in the record's optional key `selections`:
+#   {"format": 1, "listed": {CRATE: LINE or null}, "programs": {PROGRAM: ENTRY}}
+# LINE is the line `selection` of the crate's own `contract-list`, without its tests. An ENTRY has a `state` and
+#   read          verdict (the line that the verdict wrote of itself), kit (how many crates of the proof kit have a line)
+#                 and lines ({CRATE: LINE}, the project's crates)
+#   no-statement  the verdict left no such file: a compiler from before the lines
+#   unusable      why
+# A LINE is kept as the text that the compiler wrote. Two are compared as texts, and only read to say what differs. They
+# decide no verdict.
+SELECTIONS_FORMAT = 1
+_SELECTIONS_WHY = ("unreadable", "cut-short", "other-crates", "too-large")
+_NOT_COMPARED = {
+    "no-selections": "the record of the last proof run holds none",
+    "unreadable": "what the record holds of them cannot be read",
+    "taken": "the crate's results were taken from a folder of kept results",
+    "alone": "no verdict reads this crate's theorem",
+    "no-listing": "the compiler's listing gave none for this crate",
+    "listing": "the listing's own two lines of this crate do not name the same"}
+
+
+def _line_of_names(line):
+    """What a LINE that the compiler wrote of a selection says."""
+    return json.loads(line)
+
+
+def _selection_line(text, name):
+    """The line `selection` of the crate NAME in the list TEXT as it is, or None where there is not exactly one."""
+    found = [line for line in text.split("\n") if line and _line_of_names(line).get("reason") == "selection"]
+    return found[0] if len(found) == 1 and _line_of_names(found[0]).get("crate") == name else None
+
+
+def _selections_beside(path, order, own):
+    """The ENTRY for the file PATH that a verdict wrote, whose theorems are of the crates ORDER. OWN are the project's."""
+    if not os.path.lexists(path):
+        return {"state": "no-statement"}
+    try:
+        text = read_regular(path, _LISTINGS_BYTES).decode("utf-8")
+        lines = text.split("\n")
+        parsed = [_line_of_names(line) for line in lines[:-1]]
+        if lines[-1] or not parsed or parsed[0].get("reason") != "verdict" or parsed[0].get("version") != CONTRACTS_VERSION \
+                or parsed[0].get("theorems") != len(parsed) - 1:
+            return {"state": "unusable", "why": "cut-short"}
+        if [(line.get("reason"), line.get("crate")) for line in parsed[1:]] != [("selection", name) for name in order]:
+            return {"state": "unusable", "why": "other-crates"}
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return {"state": "unusable", "why": "unreadable"}
+    kept = {name: line for name, line in zip(order, lines[1:]) if name in own}
+    return {"state": "read", "verdict": lines[0], "kit": len(order) - len(kept), "lines": kept}
+
+
+def _kept_selections(record):
+    """The key `selections` of RECORD if its shape is one that `prove` writes, or None."""
+    kept = record.get("selections")
+    try:
+        ok = type(kept) is dict and kept["format"] == SELECTIONS_FORMAT and all(
+            line is None or type(line) is str for line in kept["listed"].values())
+        for entry in kept["programs"].values() if ok else ():
+            state = entry["state"]
+            ok = ok and (state == "no-statement" or (state == "unusable" and entry["why"] in _SELECTIONS_WHY) or (
+                state == "read" and type(entry["kit"]) is int and type(_line_of_names(entry["verdict"])) is dict
+                and all(type(_line_of_names(line)) is dict for line in entry["lines"].values())))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return kept if ok else None
+
+
+def _theorem_selections(record, name, counting, listing):
+    """What `status` says of the selection that the theorem of the crate NAME names: one entry for each program of the
+    record above it, or a single one. COUNTING are the programs whose verdict makes `status` call the crate `proved`,
+    and LISTING is the entry of its listing without tests (see `_selection_of`), or None."""
+    def one(why):
+        return [{"program": None, "state": "not-compared", "why": why}]
+
+    if record is None:
+        return []
+    if "selections" not in record:
+        return one("no-selections")
+    kept = _kept_selections(record)
+    if kept is None:
+        return one("unreadable")
+    if name in record.get("taken", ()):
+        return one("taken")
+    programs = [p for p in sorted(kept["programs"]) if name in record["programs"].get(p, {}).get("crates", ())]
+    if not programs:
+        return one("alone")
+    listed = kept["listed"].get(name)
+    out = []
+    for program in programs:
+        entry = kept["programs"][program]
+        found = {"program": program, "state": entry["state"]}
+        out.append(found)
+        if entry["state"] != "read":
+            found.update({k: entry[k] for k in ("why",) if k in entry})
+            continue
+        theorem = entry["lines"].get(name)
+        if theorem is None:
+            found.update(state="unusable", why="other-crates")
+        elif listed is None:
+            found.update(state="not-compared", why="no-listing")
+        elif listing is None or listing["state"] not in ("listed", "earlier") or any(
+                _line_of_names(listed).get(key) != listing[key] for key in ("target", "tests", "cfg", "files")):
+            found.update(state="not-compared", why="listing")
+        elif theorem != listed:
+            here, there = _line_of_names(theorem), _line_of_names(listed)
+            key = next((k for k in [*there, *here] if here.get(k) != there.get(k)), None)
+            found.update(state="differs", key=key, theorem=here.get(key), listing=there.get(key))
+        else:
+            found["state"] = "same" if program in counting else "earlier"
+        verdict = _line_of_names(entry["verdict"])
+        found["disagree"] = [flag for flag in ("one_target", "dependents_agree") if verdict.get(flag) is not True]
+    return out
+
+
+def _theorem_selection_lines(entries):
+    """`_theorem_selections` for a person, a line for each."""
+    out = []
+    for e in entries:
+        state, of = e["state"], "" if e["program"] is None else " under the verdict of %s" % q(e["program"], 200)
+        if state == "same":
+            out.append("the theorem%s names the same selection as the listing without tests: target, cfg, files, names of "
+                       "options and interfaces" % of)
+        elif state == "earlier":
+            out.append("in the last proof run the theorem%s named the same selection as the listing without tests (this "
+                       "crate is under no verdict that counts now)" % of)
+        elif state == "differs":
+            out.append("the theorem%s names another selection than the listing: %s differs: %s in the theorem, %s in the "
+                       "listing" % (of, "its text" if e["key"] is None else q(e["key"], 200),
+                                    *(q(json.dumps(e[k]), 400) for k in ("theorem", "listing"))))
+        elif state == "no-statement":
+            out.append("the compiler that made the proof%s names no selection in its theorems" % of)
+        elif state == "unusable":
+            out.append("what the verdict%s wrote of the selections cannot be used (%s)" % (
+                of.replace(" under the verdict", ""), e["why"]))
+        else:
+            out.append("the theorem's selection is not compared: %s" % _NOT_COMPARED[e["why"]])
+        for flag in e.get("disagree", ()):
+            out.append("  the verdict says that its theorems %s" % (
+                "name more than one target" if flag == "one_target" else "read different interfaces of one crate"))
+    return out
+
+
+def _kit_selections(record):
+    """How many crates of the proof kit the verdicts of RECORD have a line for (the most of any program), or 0."""
+    kept = _kept_selections(record) if record is not None and "selections" in record else None
+    return max([e["kit"] for e in kept["programs"].values() if e["state"] == "read"], default=0) if kept else 0
 
 
 def _differs(recorded, now):
@@ -11218,9 +11365,13 @@ def status_report(project, target, everything=False, compiler=None):
             if word == "proved-up-to":
                 item["up_to"] = sorted({a["name"] for a in needs} | set(logic_axioms))
             functions.append(item)
+        selection = _selection_of(record, no_record, name, state == "proved", system)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
-                              "selection": _selection_of(record, no_record, name, state == "proved", system),
+                              "selection": selection,
+                              "theorem_selection": _theorem_selections(
+                                  record, name, covered.get(name, ()) if state == "proved" else (),
+                                  selection["entries"].get("without_tests")),
                               "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
                               "axioms": logic_axioms, "functions": functions})
@@ -11231,6 +11382,7 @@ def status_report(project, target, everything=False, compiler=None):
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
               "selection_says": _SELECTION_SAYS,
+              "kit_selections": _kit_selections(record),
               "crates": report_crates}
     if axioms:
         report["axioms"] = axioms  # the logic axioms that a crate of the proof accepted
@@ -11278,6 +11430,7 @@ def status_text(report):
                                                  c["state"]))
         out.append("  " + c["why"])
         out += ["  " + line for line in _selection_lines(c["selection"])]
+        out += ["  " + line for line in _theorem_selection_lines(c["theorem_selection"])]
         for path in c["unproved_files"]:
             out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
@@ -11327,6 +11480,8 @@ def status_text(report):
                                         ", ".join(report["taken_crates"])))
     out.append("every proof rests on " + report["rests_on"])
     if report["crates"]:
+        if report["kit_selections"]:
+            out.append("%d crates from the proof kit: named by their theorems, not compared" % report["kit_selections"])
         out.append(report["selection_says"])
     return "\n".join(visible(line) for line in out)
 
@@ -12843,6 +12998,8 @@ class Prove:
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.compiler_foreign = []  # those that the compiler names, in the sources that this run proves
         self.listed = {}  # {crate: the lines of `contract-list` for it} (see `checked_functions`)
+        self.selected = {}  # {crate: the line `selection` of its list without tests, or None}
+        self.selections = {}  # {program: what its verdict wrote of the theorems' selections} (see `_selections_beside`)
         self.listings = {}  # {crate: what the record keeps of each of its lists} (see `_selection_entry`)
         self.checked_list = ([], True)  # what the last line of `--message-format json` says was checked
         self.foreign_unlisted = []  # the crates that it could not list them for
@@ -13662,9 +13819,12 @@ class Prove:
                     out.unlink()
                 status = _prove_exec([str(self.compiler.exe)] + [str(a) for a in argv], self.project.folder,
                                      self.env(), "list of the foreign functions of `%s`" % name)[0]
-                lines = _contract_lines(out.read_text(encoding="utf-8")) if status == 0 else []
+                text = out.read_text(encoding="utf-8") if status == 0 else ""
+                lines = _contract_lines(text)
                 if not lines or lines[-1]["reason"] != "contracts-finished":
                     raise ValueError("no whole list")
+                if not tests:
+                    self.selected[name] = _selection_line(text, name)
                 more = [line["path"] for line in lines if line["reason"] == "function"
                         and line["implementation"] == "foreign"]
                 self.compiler_foreign += more
@@ -13763,9 +13923,13 @@ class Prove:
                              else self.items[c]["pc"].typing)
                 bodies.append(self.items[c]["pc"].rtb)
         self.say("Proving", "the program `%s` as a whole" % crate.name)
+        beside = Path(str(pc.verdict) + ".selections")
+        if os.path.lexists(beside):  # of an earlier run: what is read below is of this one
+            beside.unlink()
         self.run_step(["verdict", "--crate-name", crate.name, "--output", pc.verdict]
                       + self.common(item, linux=True) + [w for b in bodies for w in ("--bodies", b)]
                       + files, self.project.folder, "verdict of `%s`" % crate.name, [pc.verdict])
+        self.selections[crate.name] = _selections_beside(beside, order, self.items)
         final = self.out / "bin" / crate.name
         final.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(pc.verdict, final)
@@ -14057,6 +14221,12 @@ class Prove:
         more = dict(record, listings=listings)
         if _compact_size(listings) <= _LISTINGS_BYTES \
                 and len(_record_text(_project_key(self.project.folder), more)) <= _PROVE_KIT_TEXT:
+            selections = {"format": SELECTIONS_FORMAT, "listed": self.selected, "programs": self.selections}
+            most = dict(more, selections=selections)
+            if _compact_size(selections) <= _LISTINGS_BYTES \
+                    and len(_record_text(_project_key(self.project.folder), most)) <= _PROVE_KIT_TEXT:
+                return most
+            say("Note", "`cargo rattle status` will not show what the theorems name: it is too large to keep", self.quiet)
             return more
         say("Note", "`cargo rattle status` will not show what the compiler listed of the crates: it is too large to keep",
             self.quiet)
