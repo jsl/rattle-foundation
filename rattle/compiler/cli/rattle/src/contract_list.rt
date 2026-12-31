@@ -16,6 +16,7 @@ mod structs;
 
 use base::ItemId;
 use cli::arguments::Arguments;
+use crate::hashes;
 use crate::selection;
 use cli::disk::Summed;
 use cli::steps::{check_layouts, open_lazily_summed};
@@ -137,6 +138,10 @@ fn list_of(
     for line in [selection::text_of(&selection), selection::looked_at(arguments, session, absent)] {
         out.push('\n');
         out.push_str(&line);
+    }
+    for line in &hashes::of_sources(session) {
+        out.push('\n');
+        out.push_str(line);
     }
     let (structs_count, functions_count) = (structs.len(), lines.len());
     for line in structs.iter().chain(lines.iter()) {

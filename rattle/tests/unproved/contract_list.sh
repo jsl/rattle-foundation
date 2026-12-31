@@ -51,8 +51,9 @@ copy() {
 
 copy whole
 contracts whole list.jsonl
-# Two lines aren't in the expected list, since they have the checksums of the library's interfaces or belong with those.
-grep -v '^{"reason":"\(selection\|looked-at\)"' list.jsonl > stable.jsonl
+# Three kinds of line aren't in the expected list, since they have the checksums of the library's interfaces, belong with
+# those, or have the hash of each file.
+grep -v '^{"reason":"\(selection\|looked-at\|source\)"' list.jsonl > stable.jsonl
 diff "$here/contract_list/expected.jsonl" stable.jsonl > difference || {
     cut -c1-400 difference
     fail "the list differs from contract_list/expected.jsonl; if that is meant, copy $PWD/stable.jsonl over it"
@@ -79,6 +80,16 @@ echo '// not a call: include_str!("nowhere.txt")' >> commented/src/marks.rt
 contracts commented commented.jsonl
 [[ $(part selection commented.jsonl) == "$selection" ]] || fail "a comment changed the selection"
 part looked-at commented.jsonl | grep -q '"src/nowhere.txt"'
+
+# Each file of the crate, and each that these include, has the SHA-256 of its bytes. An edit changes that of its file alone.
+sources() {
+    part source "$1" | sed -E 's/^.*"path":"([^"]*)","bytes":[0-9]*,"sha256":"([0-9a-f]*)"}$/\2  \1/'
+}
+(cd whole && sources ../list.jsonl | sha256sum --check --quiet --strict -) || fail "a line \`source\` has another hash than its file"
+[[ $(part source list.jsonl | grep '"kind":"module"' | cut -d'"' -f14) == "$(grep -o '"path":"[^"]*"' <<< "$files" | cut -d'"' -f4)" ]] ||
+    fail "the lines \`source\` of modules aren't the files of the line of the crate"
+[[ $(diff <(sources list.jsonl) <(sources commented.jsonl) | grep '^>' | cut -c69-) == src/marks.rt ]] ||
+    fail "a comment in one file changed other lines \`source\` than that file's"
 for option in "--tests" "--edition one_of_each/2021" "--env one_of_each/A=secret" "--max-type-depth 100" "--target x86_64-windows"; do
     # shellcheck disable=SC2086 # an option and its value
     contracts whole other.jsonl $option
@@ -96,12 +107,13 @@ done < <(grep -oP '"kind":"[a-z_]+","name":.*?"inherited":(true|false),"at":\{[^
     sed -E 's/^"kind":"([a-z_]+)".*"file":"([^"]*)".*"byte_start":([0-9]+),"byte_end":([0-9]+)\}$/\1 \2 \3 \4/')
 [[ $count -gt 30 ]] || fail "only $count clauses have a place"
 
-# A body that doesn't type check, a contract that is false and specs that are gone change nothing but places after them.
+# A body that doesn't type check, a contract that is false and specs that are gone change nothing but places after them
+# and the file's own hash.
 copy broken
 rm -r broken/specs
 echo 'fn wrong() -> u32 { true }' >> broken/src/marks.rt
 contracts broken broken.jsonl
-diff <(grep -v '::wrong"\|contracts-finished' broken.jsonl) <(grep -v contracts-finished list.jsonl) ||
+diff <(grep -v '::wrong"\|contracts-finished\|"reason":"source"' broken.jsonl) <(grep -v 'contracts-finished\|"reason":"source"' list.jsonl) ||
     fail "a wrong body or missing specs changed the list"
 grep -q '"path":"one_of_each::marks::wrong"' broken.jsonl
 

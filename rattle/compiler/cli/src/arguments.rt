@@ -98,8 +98,9 @@ options:
   --codegen-interface FILE  the codegen interface of a dependency
   --codegen-output FILE     where the interface step also writes the codegen interface
   --export-output FILE      where the bodies step also writes what `export` would
-  --hash-output FILE        where the mir step also writes the SHA-256 of each item, and of them all, as
-                            a line of JSON each (docs/CONTRACTS-JSON.md)
+  --hash-output FILE        where the mir, theorem, typing or verdict step also writes SHA-256 hashes: of the
+                            MIR's items, of the source files and of what it read and wrote, as a line of
+                            JSON each (docs/CONTRACTS-JSON.md)
   --image FILE              what the system's linker made of the imports, foreign code and libc; for
                             link_windows, the DLL that holds the foreign code (a PE file for x86-64)
   --axiom PATH              let a verdict with an --image take the contracts of the foreign
@@ -504,8 +505,17 @@ impl<'a> Arguments<'a> {
         if arguments.codegen_output.is_some() && !matches!(arguments.step, Step::Interface) {
             return Err(String::from("error: only `interface` takes `--codegen-output`"));
         }
-        if arguments.hash_output.is_some() && !matches!(arguments.step, Step::Mir) {
-            return Err(String::from("error: only `mir` takes `--hash-output`"));
+        if arguments.hash_output.is_some()
+            && !matches!(arguments.step, Step::Mir | Step::Theorem | Step::Typing | Step::Verdict)
+        {
+            return Err(String::from(
+                "error: only `mir`, `theorem`, `typing` and `verdict` take `--hash-output`",
+            ));
+        }
+        if arguments.hash_output.is_some() && arguments.image.is_some() {
+            return Err(String::from(
+                "error: a verdict with an `--image` takes no `--hash-output`, since no hash here covers foreign code",
+            ));
         }
         if arguments.seed.is_some() && !matches!(arguments.step, Step::Interpret) {
             return Err(String::from("error: only `interpret` takes `--seed`"));

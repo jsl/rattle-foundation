@@ -11,6 +11,7 @@ Every line has `reason` and `version`. `version` is `1`. A reader skips a `reaso
 | `crate` | each crate, before its other lines |
 | `selection` | each crate, after its first line: what a proof step with the same options would name as read. See below |
 | `looked-at` | each crate: what the compiler looked at and `selection` leaves out |
+| `source` | each file of the crate, and each that these include: its bytes, as a SHA-256. See below |
 | `type` | each struct and enum that a signature names, or that a field of such a type names |
 | `function` | each function |
 | `error` | what the compiler refuses, as in [`prove`'s lines](../../stack/cargo-rattle/PROVE-JSON.md). Only `cargo rattle` writes it |
@@ -63,6 +64,22 @@ It lacks what is in the files, the values of `--env`, the files of `specs/` and 
 A verdict passes or fails whatever these lines say. It does fail if it can't write `OUTPUT.selections`, as it does for the list of its axioms when it has any, so that this compiler leaves no executable without the file.
 
 Every step, whichever it is, first removes `OUTPUT.selections` beside the output that it is about to write, as it removes `OUTPUT.axioms`. So no list of an earlier verdict stays beside a newer file of this compiler. A compiler from before these lines doesn't know the file and leaves an old one where it is: `compiler` in the line `verdict` says which compiler wrote the list.
+
+## `source`, and what the proof steps can write of their files
+
+`path` is as on the line `crate`, `kind` is `module` or `included`, and `bytes` and `sha256` are the length and the SHA-256 of the file as the step read it, its byte order mark too. `selection` names files and not what is in them, so two lists can have one `selection` and other lines `source`.
+
+`theorem`, `typing` and `verdict` write such lines only on request, to `--hash-output FILE`, and never into a theorem: a comment changes them, and a proof's file changes only when its result does.
+
+| Step | Its lines |
+|---|---|
+| `theorem` | `source`, for its files of `specs/` and `proofs/` too, as `kind` `antt`; then a line `mir-item` for each item of the crate's MIR, and `mir-items` with `items`, how many, and `hash`, as the line `mir` below has them |
+| `typing` | `read`, for the theorem that it was given, with `path`, `bytes` and `sha256` |
+| `verdict` | the same two for the items that the verdict holds, which are a part of each crate's, and of an `asm fn` hold a stub; then `read` for each theorem that it was given, in order |
+
+The last line has the step's name as its `reason`, and `crate`, `lines` (how many came before), `output` (`bytes` and `sha256` of the file that the step wrote) and `compiler`. Without it, the file was cut off. A step that fails leaves no such file, and removes an earlier one. A verdict with an `--image` refuses the option.
+
+So a reader can follow a file's text to the executable: the lines `source` of a theorem's list, the theorem that this list names as its `output`, the lines `read` of the steps after it, and the item that the first and the last list both have. A SHA-256 says which bytes a step read or wrote. It doesn't say that they are right, that nobody else wrote the list, that the same item came from the same source (`100` and `0x64` give one item), or that two programs with other bytes behave otherwise. No proof covers these lines, and nothing signs them.
 
 ## `mir-item` and `mir`
 

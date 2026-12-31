@@ -1628,7 +1628,7 @@ files:
   - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`selections_beside`, and its removal with the list of axioms (#720)"}
   - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
-  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The option `--hash-output` of the `mir` step (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The option `--hash-output` of `mir` and the proof steps (#720)"}
   - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The bootstrap compiler refuses `--hash-output` (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`check_mir` and `write_mir`, the two halves of the `mir` step, since `--hash-output` hashes what is between them (#720)"}
   - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `steps::write_mir` may do, which `steps::finish` did (#720)"}

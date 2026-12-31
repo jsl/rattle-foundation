@@ -35,6 +35,7 @@ rattle_binary(
         "//compiler/backend/link/versions:link_versions",
         "//compiler/backend/mir_hash",
         "//compiler/backend/object",
+        "//compiler/backend/pe/pe_hash",
         "//compiler/backend/profile",
         "//compiler/backend/runtime",
         "//compiler/base",
