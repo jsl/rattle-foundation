@@ -123,9 +123,16 @@ fn options_of(arguments: &Arguments<'_>, session: &Session) -> String {
 
 #[never_panics]
 fn listed(it: &Summed) -> String {
+    let (has_tests, conditions) = &it.made_with;
+    let mut texts = Vec::new();
+    for condition in conditions.as_slice() {
+        texts.push(String::from(condition.as_str()));
+    }
     Object::new()
         .text("crate", it.krate.as_str())
         .text("target", it.target)
+        .flag("tests", *has_tests)
+        .texts("cfg", &texts)
         .text("checksum", &format!("{:016x}", it.of_contents))
         .end()
 }

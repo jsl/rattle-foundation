@@ -5,10 +5,10 @@
 
 use crate::arguments::{Arguments, Step, has_name};
 use crate::disk::Summed;
-use crate::header::{self, Kind};
+use crate::header::{self, Kind, MadeWith};
 use crate::stored::{self, Input};
 use crate::{disk, messages, render, windows_link};
-use base::{ItemId, Name};
+use base::{IdVec, ItemId, Name};
 use codegen::{BuildError, Unit};
 use driver::{Loaded, Session, Tests};
 use engine::Mode;
@@ -41,10 +41,10 @@ pub fn interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
         write_layouts(arguments, &mut session, path, Some(&file), pool)?;
     }
 
-    let target = target_of(&session);
+    let made_with = made_with(&session);
     // The process is about to exit, so freeing this would only waste time.
     std::mem::forget(session);
-    disk::write_interface(arguments.output, target, &interface, file)
+    disk::write_interface(arguments.output, made_with, &interface, file)
 }
 
 #[unconfined]
@@ -80,12 +80,20 @@ fn write_layouts(
     for (krate, checksum) in session.library_checksums() {
         versions.add_checksum(krate, checksum);
     }
-    disk::write_layouts(path, target_of(session), versions, file_of_layouts(arguments, &layouts))
+    disk::write_layouts(path, made_with(session), versions, file_of_layouts(arguments, &layouts))
 }
 
-/// The one that decided the crate's files and its `cfg`.
-fn target_of(session: &Session) -> &'static str {
-    header::target_name(session.configuration().is_windows)
+/// The target, the test mode and the conditions that decided what the crate is.
+fn made_with(session: &Session) -> (&'static str, MadeWith) {
+    let configuration = session.configuration();
+    let mut conditions = IdVec::new();
+    for it in &configuration.settings() {
+        conditions.push(Name::new(it));
+    }
+    (
+        header::target_name(configuration.is_windows),
+        (configuration.tests == Tests::Kept, conditions),
+    )
 }
 
 pub fn file_of_interface(interface: &Interface) -> Result<Vec<u8>, String> {

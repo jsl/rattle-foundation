@@ -6,6 +6,7 @@
 use crate::arguments::TARGETS;
 use crate::disk::damaged;
 use crate::source_hash::SOURCE_HASH;
+use base::{IdVec, Name};
 use file_header::Header;
 use link_versions::Versions;
 
@@ -47,13 +48,22 @@ pub fn new(kind: Kind, versions: Versions) -> Vec<u8> {
     with_word(kind.name(), versions)
 }
 
+/// Whether an interface was made with the crate's tests, and the conditions of its `cfg`.
+pub type MadeWith = (bool, IdVec<(), Name>);
+
 /// For an interface or a codegen interface, whose first line names the target that it was made for, unless that is the
-/// default. So the files for `x86_64-linux` stay as they were. No step refuses a file for this.
-pub fn for_target(kind: Kind, target: &str, versions: Versions) -> Vec<u8> {
-    if TARGETS.first().is_some_and(|it| it.0 == target) {
-        return new(kind, versions);
-    }
-    with_word(&format!("{} for {target}", kind.name()), versions)
+/// default. After the versions it has what it was made with. The checksum at the end of the file covers neither. No step
+/// refuses a file for them.
+pub fn of_interface(kind: Kind, target: &str, made_with: &MadeWith, versions: Versions) -> Vec<u8> {
+    let is_default = TARGETS.first().is_some_and(|it| it.0 == target);
+    let mut file = if is_default {
+        new(kind, versions)
+    } else {
+        with_word(&format!("{} for {target}", kind.name()), versions)
+    };
+    // Its length comes first, as before the versions.
+    file_header::push_versions(&mut file, &encoding::to_bytes(made_with));
+    file
 }
 
 /// The target that an interface's first line names, or the default, or `None` for another kind of file.
@@ -67,6 +77,13 @@ pub fn made_for(kind: Kind, word: &[u8]) -> Option<&'static str> {
     }
     let named = rest.strip_prefix(b" for ")?;
     TARGETS.iter().skip(1).map(|it| it.0).find(|it| it.as_bytes() == named)
+}
+
+/// Of an interface that [`check`] has taken.
+pub fn made_with(file: &[u8]) -> Option<MadeWith> {
+    let (_, rest) = Header::split(file)?;
+    let (_, rest) = file_header::split_versions(rest)?;
+    encoding::from_bytes(file_header::split_versions(rest)?.0).ok()
 }
 
 /// Of a file that [`check`] has taken.
@@ -85,7 +102,7 @@ fn with_word(word: &str, versions: Versions) -> Vec<u8> {
     file
 }
 
-/// Returns the file's versions, and what follows its header.
+/// Returns the file's versions, and what follows its header, which for an interface has what it was made with too.
 pub fn check<'a>(path: &str, file: &'a [u8], kind: Kind) -> Result<(Versions, &'a [u8]), String> {
     let Some((header, rest)) = Header::split(file) else {
         return Err(damaged(path));
@@ -99,7 +116,14 @@ pub fn check<'a>(path: &str, file: &'a [u8], kind: Kind) -> Result<(Versions, &'
         return Err(wrong_kind(path, header.kind, kind));
     }
 
-    split_versions(rest).ok_or_else(|| damaged(path))
+    let (versions, rest) = split_versions(rest).ok_or_else(|| damaged(path))?;
+    if !matches!(kind, Kind::Interface | Kind::CodegenInterface) {
+        return Ok((versions, rest));
+    }
+    match file_header::split_versions(rest) {
+        Some((_, rest)) => Ok((versions, rest)),
+        None => Err(damaged(path)),
+    }
 }
 
 fn split_versions(bytes: &[u8]) -> Option<(Versions, &[u8])> {

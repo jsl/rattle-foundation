@@ -1627,7 +1627,7 @@ files:
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `proofs::list_selections` may do (#720)"}
   - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `disk::remove_old_lists` may do; `steps::sum_of` has a new name (#720)"}
   - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`selections_beside`, and its removal with the list of axioms (#720)"}
-  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler, and the target of an interface in its first line (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler, and the target, test mode and conditions that an interface was made with (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The option `--hash-output` of `mir` and the proof steps (#720)"}
   - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The bootstrap compiler refuses `--hash-output` (#720)"}
