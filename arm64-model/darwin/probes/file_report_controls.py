@@ -10,12 +10,12 @@ import unittest
 from file_report import describe
 
 
-def check(root, image, pair, claim, code, contains, require_add=False):
+def check(root, image, pair, claim, code, contains, require_add=False, *, lookup=False):
     source = root / "input"
     output = root / "output"
     source.write_bytes(pair)
     output.write_bytes(claim)
-    options = ["--require-add"] if require_add else []
+    options = ["--require-digit-pair"] if lookup else ["--require-add"] if require_add else []
     actual = subprocess.run(
         [sys.executable, "-B", Path(__file__).with_name("file_report.py"), *options, image, source, output],
         capture_output=True, text=True, timeout=220,
@@ -29,8 +29,27 @@ def check(root, image, pair, claim, code, contains, require_add=False):
         contains = identity + contains
     if (actual.returncode != code or len(results) != 1 or contains not in results[0]
             or ("ADD required" in results[0]) != require_add
+            or ("ADD and digit pair required" in results[0]) != lookup
             or ("If exit completes normally" in actual.stdout) != (code != 2)):
         raise SystemExit(f"unexpected result for {image.name}, {pair.hex()}, {claim.hex()}: {lines}")
+
+
+def check_lookup(root, good):
+    # 100 has two identical last digits. Reading the first zero twice
+    # passes the addition check, but it is not the second transfer.
+    equal = bytes([50, 50])
+    yes = "MATCH | modeled stdout 3130300a | ADD and two digit transfers validated"
+    no = "INCONCLUSIVE | no validated three-digit table path"
+    check(root, good, equal, b"100\n", 0, yes, lookup=True)
+    check(root, good, bytes([49, 50]), b"99\n", 2, no, lookup=True)
+    changed = root / "repeated-zero"
+    image = bytearray(good.read_bytes())
+    if image[0x16174:0x16178] != bytes.fromhex("210080d2"):
+        raise SystemExit("expected MOVZ X1, #1")
+    image[0x16174] = 1  # MOVZ X1, #0
+    changed.write_bytes(image)
+    check(root, changed, equal, b"100\n", 0, "MATCH | modeled stdout 3130300a | ADD path validated", True)
+    check(root, changed, equal, b"100\n", 2, no, lookup=True)
 
 
 def protocol():
@@ -52,6 +71,22 @@ class Protocol(unittest.TestCase):
                             (True, b"add 4\n"), (True, b"add 03\n")]:
             with self.assertRaises(ValueError):
                 describe(reply, b"\x01\x02", b"3\n", mode)
+
+    def test_digit_pair_needs_its_own_three_digit_reply(self):
+        pair = bytes([50, 50])
+        for reply in [b"agrees 100\n", b"add 100\n", b"noPath\n", b"lookup 101\n",
+                      b"lookup 0100\n", b"lookup 100", b"lookup 100\nnoLookup\n"]:
+            with self.assertRaises(ValueError):
+                describe(reply, pair, b"100\n", lookup=True)
+        for mode in [False, True]:
+            with self.assertRaises(ValueError):
+                describe(b"lookup 100\n", pair, b"100\n", mode)
+        with self.assertRaises(ValueError):
+            describe(b"lookup 99\n", bytes([49, 50]), b"99\n", lookup=True)
+        for reply, claim, code in [(b"lookup 100\n", b"100\n", 0),
+                                   (b"lookup 100\n", b"101\n", 1),
+                                   (b"noLookup\n", b"100\n", 2)]:
+            self.assertEqual(describe(reply, pair, claim, lookup=True)[0], code)
 
     def test_status_requires_a_validated_path(self):
         for reply, claim, status in [(b"noPath\n", b"3\n", 2), (b"add 3\n", b"3", 1),
@@ -113,7 +148,8 @@ def main(add, xor):
             changed.write_bytes(image)
             check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
             check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
-        print("PASS 20 file checks and eight protocol controls")
+        check_lookup(root, good)
+        print("PASS 24 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":

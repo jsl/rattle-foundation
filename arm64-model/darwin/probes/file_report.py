@@ -29,7 +29,20 @@ def snapshot(path, limit, label):
     return data
 
 
-def describe(reply, pair, claim, require_add=False):
+def describe(reply, pair, claim, require_add=False, *, lookup=False):
+    if lookup:
+        if reply == b"noLookup\n":
+            return 2, "INCONCLUSIVE | no validated three-digit table path"
+        total = sum(pair)
+        number = str(total).encode("ascii")
+        if not 100 <= total <= 510 or reply != b"lookup " + number + b"\n":
+            raise ValueError("unexpected digit pair reply")
+        line = number + b"\n"
+        match = line == claim
+        text = "MATCH" if match else "WRONG EXPECTATION"
+        return (0 if match else 1), (
+            f"{text} | modeled stdout {line.hex()} | ADD and two digit transfers validated"
+        )
     if require_add:
         if reply == b"noPath\n":
             return 2, "INCONCLUSIVE | no validated addition path"
@@ -60,12 +73,14 @@ def describe(reply, pair, claim, require_add=False):
 
 def main(args):
     require_add = args[:1] == ["--require-add"]
-    if require_add:
+    lookup = args[:1] == ["--require-digit-pair"]
+    if require_add or lookup:
         args = args[1:]
-    if len(args) != 3:
-        print("usage: python3 darwin/probes/file_report.py [--require-add] IMAGE INPUT EXPECTED", file=sys.stderr)
+    if len(args) != 3 or args[0].startswith("--"):
+        print("usage: python3 darwin/probes/file_report.py [--require-add | --require-digit-pair] IMAGE INPUT EXPECTED", file=sys.stderr)
         return 2
-    subject = SCOPE + (" | ADD required" if require_add else "")
+    mode = "lookup" if lookup else "add" if require_add else "output"
+    subject = SCOPE + {"lookup": " | ADD and digit pair required", "add": " | ADD required", "output": ""}[mode]
     try:
         image = snapshot(args[0], 1024 * 1024, "image")
         pair = snapshot(args[1], 2, "input")
@@ -83,10 +98,10 @@ def main(args):
                            stdout=sys.stderr, check=True)
             result = subprocess.run(
                 ["lake", "env", "lean", "-DwarningAsError=true", "--run",
-                 "darwin/probes/file_report.lean", "add" if require_add else "output", *files],
+                 "darwin/probes/file_report.lean", mode, *files],
                 cwd=ROOT, stdout=subprocess.PIPE, check=True,
             )
-            code, text = describe(result.stdout, pair, claim, require_add)
+            code, text = describe(result.stdout, pair, claim, require_add, lookup=lookup)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"{subject} | INCONCLUSIVE | {exc}", file=sys.stderr)
         return 2

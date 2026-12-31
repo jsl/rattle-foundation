@@ -49,13 +49,16 @@ open Darwin.WriteSearch Darwin.PositiveWrites
 /-- The unoptimized FILE-SUM example reaches the two casts 115 steps
     after the buffer handoff. Derive both arguments from the two loads.
     Continue from the computed register, with the original total budget. -/
-def follow (image : ByteArray) (lo hi : BitVec 8) : Option Nat := do
+def afterAdd (image : ByteArray) (lo hi : BitVec 8) : Option State := do
   guard (validate image && (replayEntry image).isSome)
   let s ← bootSelected image
   let u ← transfer (s.regs 1).toNat (pair s (pack lo hi))
   let p ← FileOperands.operands (s.regs 1).toNat u
   guard (prefixMatches p.code p.pc words)
-  let q ← run 5 p
+  run 5 p
+
+def follow (image : ByteArray) (lo hi : BitVec 8) : Option Nat := do
+  let q ← afterAdd image lo hi
   let n := (q.regs 0).toNat
   let t ← seekBoundary (fun x => callAt x writeTarget) (7136 - 120) q
   guard (checkLine t n && (schedules (lineBytes n).length).all fun plan =>
@@ -76,8 +79,8 @@ theorem follow_sound {image : ByteArray} {lo hi : BitVec 8} {n : Nat}
       loaded p.code p.pc words ∧ run 5 p = some q ∧ (q.regs 0).toNat = n ∧
       (∃ k < 7016, run k q = some t) ∧ readToWrite s (pack lo hi) = some t ∧
       checkLine t n = true := by
-  simp [follow,guard,Option.bind_eq_some_iff] at ok
-  obtain ⟨⟨valid,entry⟩,s,boot,u,hand,p,operands,matched,q,steps,t,seek,
+  simp [follow,afterAdd,guard,Option.bind_eq_some_iff] at ok
+  obtain ⟨q,⟨⟨valid,entry⟩,s,boot,u,hand,p,operands,matched,steps⟩,t,seek,
     ⟨line,all⟩,rfl⟩ := ok
   obtain ⟨before,x,y⟩ := FileOperands.from_read boot hand operands
   have low (v : BitVec 8) : byte (v.zeroExtend 64) = v := by

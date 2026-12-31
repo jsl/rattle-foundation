@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Darwin.FileResult
-import Darwin.FileKernel
+import Darwin.FileRelay
 
 /-! Internal protocol for file_report.py. The numbers below are model
     outputs only. The adapter attaches the input identity and assumptions. -/
@@ -11,6 +11,11 @@ def main (args : List String) : IO Unit := do
   let b ← IO.FS.readBinFile image
   let [lo, hi] := bytes (← IO.FS.readBinFile input) | throw (IO.userError "expected two bytes")
   let claim := bytes (← IO.FS.readBinFile expected)
+  if mode == "lookup" then
+    match Darwin.FileRelay.check b lo hi with
+    | none => IO.println "noLookup"
+    | some n => IO.println s!"lookup {n}"
+    return
   if mode == "add" then
     match Darwin.FileKernel.follow b lo hi with
     | none => IO.println "noPath"

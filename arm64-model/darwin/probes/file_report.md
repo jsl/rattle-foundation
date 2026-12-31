@@ -104,8 +104,50 @@ This checks values on a path. It does not prove that the formatter depends
 on X0, that a particular source file generated the bytes, or that the
 entire program works for all inputs.
 
-The four standard-library tests run without linked images.
+The five standard-library tests run without linked images.
 
 ```sh
 (cd darwin/probes && python3 -B -m unittest file_report_controls)
+```
+
+## Follow the last two digits to the write buffer
+
+Use the original unoptimized addition image and a file containing two
+bytes whose sum has three decimal digits. For example, 50 plus 50
+should produce `100` and LF.
+
+```sh
+printf '\062\062' >pair.bin
+printf '100\n' >expected
+python3 darwin/probes/file_report.py --require-digit-pair good.bin pair.bin expected
+```
+
+This option includes the ADD check. The same modeled execution reaches
+a divide and a multiply-subtract with the sum and 100 in the operand
+registers. The remainder selects two bytes of the table at file offset
+0x82c0. The table must contain all 100 rows. [FileLookup](../Darwin/FileLookup.lean)
+checks both byte loads at the corresponding mapped addresses and follows X9
+through each store. Reading the same zero twice can give the right answer
+for 100 but fails this check. The linked-image controls above exercise
+this case by changing the second index increment to zero.
+
+[FileRelay.check_sound](../Darwin/FileRelay.lean) follows the last two
+digits through both copy loops to offsets 1 and 2 of the first write
+buffer. Each live byte is protected between transfers. The checker
+also checks the whole request and all positive write splits as before.
+The proof checks value agreement at division and at the table addresses.
+It does not trace how every intervening register was computed, the
+construction of the first digit or LF, or any real host call.
+
+The branch and instruction counts are specific to this example. Shorter
+lines, alternate implementations, missing paths and different layouts
+can all give INCONCLUSIVE. Keep that separate from WRONG EXPECTATION,
+which means the stronger path succeeded and the expected bytes differ.
+
+To see why comparing output alone is weaker, run the following controls
+after building the model. All four paths copy two zeroes. Only one uses
+both addresses without an intervening write to a protected byte.
+
+```sh
+lake env lean --run darwin/probes/digit_pair_controls.lean
 ```
