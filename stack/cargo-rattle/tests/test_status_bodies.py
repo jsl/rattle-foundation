@@ -23,7 +23,7 @@ IN = "target/prove/in/app/"
 TEXT = '#[cfg(windows)]\npub fn v() -> u32 {\n    20\n}\n\n#[cfg(unix)]\npub fn v() -> u32 {\n    10\n}\n'
 SUM = hashlib.sha256(TEXT.encode()).hexdigest()
 LINES = [{"reason": "crate"}, {"reason": "source", "path": IN + "src/lib.rs", "sha256": SUM},
-         {"reason": "function", "path": "app::v", "implementation": "written", "from_macro": False,
+         {"reason": "function", "path": "app::v", "implementation": "written", "from_macro": False, "asm": False,
           "at": {"file": IN + "src/lib.rs", "line": 7, "end_line": 9}}]
 THEOREM, TYPING = "a" * 64, "b" * 64
 READ = [LINES[1] | {"kind": "module"}, {"reason": "source", "kind": "antt", "path": IN + "specs/Lib.antt", "sha256": "c" * 64},
@@ -53,8 +53,27 @@ class Bodies(unittest.TestCase):
 
     def test_a_body_is_placed_where_every_fact_is_there(self):
         found, text = self.found()
-        self.assertEqual(found, {"placed": [{"function": "app::v", "file": "src/lib.rs", "line": 7, "end_line": 9}], "others": 0})
-        self.assertIn("lines 7 to 9 of", text)
+        self.assertEqual(found, {"placed": [{"function": "app::v", "file": "src/lib.rs", "line": 7, "end_line": 9,
+                                              "asm": False}], "others": 0})
+        self.assertIn('the body proved of "app::v" is lines 7 to 9 of', text)
+        self.assertNotIn("asm fn", text)
+
+    def test_the_body_of_an_asm_fn_is_only_its_reference(self):
+        crates = self.record["bodies"]["crates"]
+        crates["app"] = self.entry(LINES[:2] + [dict(LINES[2], asm=True)])
+        found, text = self.found()
+        self.assertIs(found["placed"][0]["asm"], True)
+        self.assertIn('the reference body of "app::v" is lines 7 to 9 of "src/lib.rs"; other code runs', text)
+        self.assertNotIn("the body proved", text)
+
+    def test_a_list_or_a_record_that_does_not_say_asm_is_unknown(self):
+        said = {k: v for k, v in LINES[2].items() if k != "asm"}
+        for entry in (self.entry(LINES[:2] + [said]), self.entry(LINES[:2] + [dict(said, asm=1)]),
+                      {k: v for k, v in self.entry(LINES).items() if k != "asm"}):  # an older record
+            self.record["bodies"]["crates"]["app"] = entry
+            found, text = self.found()
+            self.assertIsNone(found["placed"][0]["asm"])
+            self.assertIn("so that other code runs, is unknown", text)
 
     def test_each_missing_fact_is_named_and_places_nothing(self):
         def without(change):

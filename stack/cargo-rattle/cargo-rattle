@@ -11098,11 +11098,12 @@ def _theorem_selection_lines(entries):
 
 
 # What `prove` keeps of where the bodies of a crate are, in the record's optional key `bodies`:
-#   {"format": 1, "crates": {CRATE: {"files": {REL: SHA-256}, "bodies": [[PATH, REL, FIRST LINE, LAST LINE]]}}}
+#   {"format": 1, "crates": {CRATE: {"files": {REL: SHA-256}, "bodies": [[PATH, REL, FIRST LINE, LAST LINE]],
+#                                    "asm": [PATH] or null}}}
 # from the crate's own `contract-list`, without its tests: the hash of each file as the compiler read it (its lines
 # `source`), and each function whose body is written in a file. REL is the file's path in the crate's folder. A crate
-# has no entry where the compiler wrote no such lines, or one of them can't be used.
-# With `proof`, what the crate's own proof steps said
+# has no entry where the compiler wrote no such lines, or one of them can't be used. `asm` has those of the functions that
+# are an `asm fn`, or null where the compiler doesn't say which are. With `proof`, what the crate's own proof steps said
 # that they read and wrote (`--hash-output`), or null where they said nothing that can be used:
 #   {"files": {REL: SHA-256}, "theorem": SHA-256, "typing": [the theorem that it read, the file that it wrote] or null,
 #    "proved": [the PATH of each body that is an item of the theorem's MIR and that the theorem doesn't leave out]}
@@ -11126,7 +11127,7 @@ _BODIES_SAY = (
 
 def _bodies_of(lines, inside):
     """The entry of one whole list, whose paths start with INSIDE, or None."""
-    files, bodies = {}, []
+    files, bodies, asm = {}, [], []
     try:
         for line in lines:
             if line["reason"] == "source":
@@ -11140,9 +11141,13 @@ def _bodies_of(lines, inside):
                 if not at["file"].startswith(inside) or rel not in files:
                     return None
                 bodies.append([line["path"], rel, at["line"], at["end_line"]])
+                if type(line.get("asm")) is not bool:
+                    asm = None
+                elif line["asm"] and asm is not None:
+                    asm.append(line["path"])
     except (KeyError, TypeError, AttributeError):
         return None
-    return {"files": files, "bodies": bodies} if files else None
+    return {"files": files, "bodies": bodies, "asm": asm} if files else None
 
 
 def _step_list(path, step, name, output):
@@ -11190,6 +11195,7 @@ def _placed_bodies(record, name, folder, counting, theorem):
     try:
         entry = kept["crates"][name] if kept["format"] == BODIES_FORMAT else None
         files, bodies = dict(entry["files"]), [(str(p), str(f), int(a), int(b)) for p, f, a, b in entry["bodies"]]
+        asm = None if entry.get("asm") is None else set(entry["asm"])
     except (KeyError, TypeError, ValueError):
         return none("no-hashes")
     try:
@@ -11223,7 +11229,7 @@ def _placed_bodies(record, name, folder, counting, theorem):
         return none("other-theorem")
     named = record["programs"][counting[0]]["named"]
     named = None if named is None else set(named.get(name, ()))
-    out = [{"function": path, "file": rel, "line": first, "end_line": last}
+    out = [{"function": path, "file": rel, "line": first, "end_line": last, "asm": None if asm is None else path in asm}
            for path, rel, first, last in bodies
            if named is not None and path.partition("::")[2].replace("::", "-") in named and path in proved]
     return {"placed": out, "others": len(bodies) - len(out)}
@@ -11234,8 +11240,13 @@ def _placed_lines(found):
     if found["placed"] is None:
         why = _NO_BODIES[found["why"]]
         return ["where the proved bodies are is unknown: " + (why % q(found["file"], 200) if found["file"] else why)]
-    out = ["the body proved of %s is lines %d to %d of %s" % (q(it["function"], 200), it["line"], it["end_line"],
-                                                           q(it["file"], 200)) for it in found["placed"]]
+    out = [("the reference body of %s is lines %d to %d of %s; other code runs: it is an `asm fn`, and a proved program has "
+            "its machine code in place of the body, unless that needs a processor that the verdict doesn't name" if it["asm"] else
+            "the body proved of %s is lines %d to %d of %s")
+           % (q(it["function"], 200), it["line"], it["end_line"], q(it["file"], 200)) for it in found["placed"]]
+    if any(it["asm"] is None for it in found["placed"]):
+        out.append("whether one of them is an `asm fn`, so that other code runs, is unknown: the compiler that listed them "
+                   "doesn't say")
     if found["others"]:
         out.append("%d more bodies are listed, which the proof does not name or leaves out" % found["others"])
     return out
