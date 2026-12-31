@@ -67,3 +67,39 @@ native execution, termination or delivery of the output by the OS.
 For ff ff the XOR program fails the sum check. For 01 02 it also produces
 3 and LF. Agreement there is evidence about one input only. This probe makes
 no claim about the compiler verdict.
+
+## Require the actual addition
+
+To check more than output agreement, use the unoptimized FILE-SUM example
+and run the probe with the extra option before the paths.
+
+```sh
+python3 darwin/probes/file_report.py --require-add good.bin pair.bin expected
+```
+
+[FileKernel.lean](../Darwin/FileKernel.lean) checks the arithmetic of
+`(a as u16) + (b as u16)` for two unsigned bytes. In the model, `computes`
+proves the five fetched instructions return the natural sum in X0 for
+all incoming register values, using the low bytes of X0 and X1. In
+particular 255 plus 255 gives 510 with no wrap.
+
+The surrounding replay still checks one input. At step 115 after the
+buffer handoff this example reaches the two byte masks. The probe checks
+the two low bytes in file order and the five instruction words there.
+It continues from that execution to the first write, using the computed
+X0 as the number to validate. By `follow_sound` the same image and input
+also pass the output checker for that number.
+
+With this option, require the ADD label as well as the result and status.
+A missing path gives INCONCLUSIVE, even when the output-only check would
+match. For example, the XOR image on 01 02 prints the same modeled line
+but lacks this ADD. Other correct code sequences can also be inconclusive.
+This checks values on a path. It does not prove that the formatter depends
+on X0, that a particular source file generated the bytes, or that the
+entire program works for all inputs.
+
+The four standard-library tests run without linked images.
+
+```sh
+(cd darwin/probes && python3 -B -m unittest file_report_controls)
+```

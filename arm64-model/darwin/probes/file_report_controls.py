@@ -5,17 +5,19 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import unittest
 
 from file_report import describe
 
 
-def check(root, image, pair, claim, code, contains):
+def check(root, image, pair, claim, code, contains, require_add=False):
     source = root / "input"
     output = root / "output"
     source.write_bytes(pair)
     output.write_bytes(claim)
+    options = ["--require-add"] if require_add else []
     actual = subprocess.run(
-        [sys.executable, "-B", Path(__file__).with_name("file_report.py"), image, source, output],
+        [sys.executable, "-B", Path(__file__).with_name("file_report.py"), *options, image, source, output],
         capture_output=True, text=True, timeout=220,
     )
     lines = (actual.stdout + actual.stderr).splitlines()
@@ -26,6 +28,7 @@ def check(root, image, pair, claim, code, contains):
                     f"input {pair.hex()} expected stdout {claim.hex()} | ")
         contains = identity + contains
     if (actual.returncode != code or len(results) != 1 or contains not in results[0]
+            or ("ADD required" in results[0]) != require_add
             or ("If exit completes normally" in actual.stdout) != (code != 2)):
         raise SystemExit(f"unexpected result for {image.name}, {pair.hex()}, {claim.hex()}: {lines}")
 
@@ -38,6 +41,26 @@ def protocol():
         except ValueError:
             continue
         raise SystemExit(f"accepted invalid response {bad!r}")
+
+
+class Protocol(unittest.TestCase):
+    def test_rejects_malformed_or_contradictory_output(self):
+        protocol()
+
+    def test_modes_cannot_be_substituted(self):
+        for mode, reply in [(True, b"agrees 3\n"), (False, b"add 3\n"),
+                            (True, b"add 4\n"), (True, b"add 03\n")]:
+            with self.assertRaises(ValueError):
+                describe(reply, b"\x01\x02", b"3\n", mode)
+
+    def test_status_requires_a_validated_path(self):
+        for reply, claim, status in [(b"noPath\n", b"3\n", 2), (b"add 3\n", b"3", 1),
+                                    (b"add 3\n", b"3\n", 0)]:
+            self.assertEqual(describe(reply, bytes([1, 2]), claim, True)[0], status)
+
+    def test_predicting_the_wrong_sum_cannot_turn_it_into_a_match(self):
+        self.assertEqual(describe(b"wrongSum 0\n", bytes([255, 255]), b"0\n"),
+                         (1, "WRONG SUM | modeled stdout 300a"))
 
 
 def main(add, xor):
@@ -66,7 +89,17 @@ def main(add, xor):
         check(root, other, high, b"510\n", 1, "WRONG SUM | modeled stdout 300a")
         # Both operations give 3 here. A single success cannot identify the program.
         check(root, other, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
-        print("PASS two matches, three mismatches, four inconclusive cases and eight protocol controls")
+        check(root, good, high, b"510\n", 0, "MATCH | modeled stdout 3531300a | ADD path validated", True)
+        check(root, good, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a | ADD path validated", True)
+        check(root, other, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
+        # Swap the sources of the two masks. The sum stays the same.
+        swapped = root / "swapped"
+        image = bytearray(good.read_bytes())
+        image[0xcf90], image[0xcf94] = 0x31, 0x08
+        swapped.write_bytes(image)
+        check(root, swapped, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
+        check(root, swapped, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
+        print("PASS 14 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":

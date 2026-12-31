@@ -29,7 +29,18 @@ def snapshot(path, limit, label):
     return data
 
 
-def describe(reply, pair, claim):
+def describe(reply, pair, claim, require_add=False):
+    if require_add:
+        if reply == b"noPath\n":
+            return 2, "INCONCLUSIVE | no validated addition path"
+        number = str(sum(pair)).encode("ascii")
+        if reply != b"add " + number + b"\n":
+            raise ValueError("unexpected addition path reply")
+        line = number + b"\n"
+        match = line == claim
+        text = "MATCH" if match else "WRONG EXPECTATION"
+        return (0 if match else 1), f"{text} | modeled stdout {line.hex()} | ADD path validated"
+
     if reply == b"unknown\n":
         return 2, "INCONCLUSIVE | no validated output in the supported model"
     match = re.fullmatch(rb"(agrees|wrongSum|wrongClaim) (0|[1-9][0-9]{0,2})\n", reply)
@@ -48,10 +59,13 @@ def describe(reply, pair, claim):
 
 
 def main(args):
+    require_add = args[:1] == ["--require-add"]
+    if require_add:
+        args = args[1:]
     if len(args) != 3:
-        print("usage: python3 darwin/probes/file_report.py IMAGE INPUT EXPECTED", file=sys.stderr)
+        print("usage: python3 darwin/probes/file_report.py [--require-add] IMAGE INPUT EXPECTED", file=sys.stderr)
         return 2
-    subject = SCOPE
+    subject = SCOPE + (" | ADD required" if require_add else "")
     try:
         image = snapshot(args[0], 1024 * 1024, "image")
         pair = snapshot(args[1], 2, "input")
@@ -69,10 +83,10 @@ def main(args):
                            stdout=sys.stderr, check=True)
             result = subprocess.run(
                 ["lake", "env", "lean", "-DwarningAsError=true", "--run",
-                 "darwin/probes/file_report.lean", *files],
+                 "darwin/probes/file_report.lean", "add" if require_add else "output", *files],
                 cwd=ROOT, stdout=subprocess.PIPE, check=True,
             )
-            code, text = describe(result.stdout, pair, claim)
+            code, text = describe(result.stdout, pair, claim, require_add)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"{subject} | INCONCLUSIVE | {exc}", file=sys.stderr)
         return 2
