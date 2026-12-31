@@ -115,7 +115,7 @@ No proof covers these lines. Equal hashes mean the same bytes of MIR, and nothin
 | `visibility` | As written: `pub`, `pub(crate)`, `pub(super)`, `pub(in ..)`, or `private` for nothing. It is `null` for a method of a trait or of a trait's `impl`, which has none of its own |
 | `exported` | Whether other crates can reach it. A `pub` function in a private module isn't exported |
 | `test_only` | Whether only the test build has it |
-| `async`, `unsafe`, `const`, `extern` | The first three are `true` or `false`, and `extern` is an ABI or `null` |
+| `async`, `unsafe`, `const`, `asm`, `extern` | The first four are `true` or `false`, and `extern` is an ABI or `null`. The body of an `asm fn` is the reference for its machine code, and a proved program runs that code in its place, unless the code needs a processor that the verdict wasn't given. A build without a proof runs the reference. A list without `asm` is of an older compiler, and the word is then only in `header` |
 | `implementation` | `written`, `required` (by each `impl` of its trait), `foreign` (its contract is an axiom), `linked`, `intrinsic` or `system_call` |
 | `marks` | Those written on it: `total`, `partial`, `never_panics`, `unconfined`. The crate's marks hold for it too, but `partial` takes back the crate's `total` |
 | `generics` | Each type and const parameter with `name` and `kind`, and a const's `type`. Those of the `impl` or the trait come first |
@@ -169,7 +169,7 @@ Its line, broken here so that it can be read:
  "body":{"file":"src/lib.rt","line":8,"column":1,"end_line":10,"end_column":2,"byte_start":201,"byte_end":239},
  "header":"pub fn midpoint(a: u8, b: u8) -> (u8, u8)","from_macro":false,"owner":null,
  "visibility":"pub","exported":true,"test_only":false,
- "async":false,"unsafe":false,"const":false,"implementation":"written","extern":null,
+ "async":false,"unsafe":false,"const":false,"asm":false,"implementation":"written","extern":null,
  "marks":["total"],"generics":[],"bounds":[],
  "parameters":[
   {"name":"a","pattern":"a","mode":"value","type":{"written":"u8","resolved":"u64"}},

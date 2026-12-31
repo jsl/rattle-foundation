@@ -97,6 +97,21 @@ for option in "--tests" "--edition one_of_each/2021" "--env one_of_each/A=secret
     ! part selection other.jsonl | grep -q secret || fail "the selection has the value of an \`--env\`"
 done
 
+# An `asm fn` says so, since the machine code that a proved program runs isn't in its body.
+copy machine
+cat >> machine/src/lib.rt << 'END'
+
+asm fn doubled(number: u32) -> u32
+    ensures { ⊤ }
+    for "x86-64-v3" { specs.doubled }
+{
+    number.wrapping_mul(2)
+}
+END
+contracts machine machine.jsonl
+[[ $(grep '"asm":true' machine.jsonl | grep -o '"name":"[a-z_]*","path"') == '"name":"doubled","path"' ]] || fail "another function than the \`asm fn\` has \`asm\`"
+! grep -q '"asm":true' list.jsonl || fail "a function that is no \`asm fn\` has \`asm\`"
+
 # Every place of a clause starts at its keyword and ends after its brace, or is a macro's call.
 count=0
 while read -r kind file start end; do
