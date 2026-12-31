@@ -138,15 +138,16 @@ fn nested(n: u64, stop: f64) -> u64 {
 
 // Distinct multiplier and addend catch incorrect register fields in MADD.
 // Compare a word and a sum against limits on both sides of the sign bit.
-// Expected totals use unbounded arithmetic with only the state truncated.
+// The state mask and the u32 cast independently take the low word.
 #[inline(never)]
 fn integer_loop(mut state: u64, limit: u32) -> bool {
     let mut count = 0u64;
     let mut sum = 0u64;
     let mut i = 0u32;
     while i < 100003 {
-        state = (state * 1103515245 + 1234567) & 4294967295;
-        let x = state as u32;
+        let wide = state * 1103515245 + 1234567;
+        state = wide & 4294967295;
+        let x = wide as u32;
         let y = i * 37813;
         if x <= limit && x <= 4294967295u32 - y {
             count += 1;
