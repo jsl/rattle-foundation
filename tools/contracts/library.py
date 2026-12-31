@@ -11,8 +11,9 @@
     python3 -B tools/contracts/library.py --check         # fail if a function is silent and not on the list
     python3 -B tools/contracts/library.py --write         # take off the list what is no longer true
 
-A function gives back its result, and the new value of each `&mut` parameter. For each of these the
-question is whether an `ensures` or a `spec` speaks of it. A function that gives back nothing isn't asked.
+A function gives back its result, and the new value of each `&mut` parameter or tuple field (`pair.0`,
+`pair.1`, ...). For each of these the question is whether an `ensures` or a `spec` speaks of it.
+A function that gives back nothing isn't asked.
 
 The files are parsed, and names are resolved through modules and `use`, so a function counts as public
 only if a path from outside the crate leads to it, or to its type. What a macro writes is read
@@ -706,8 +707,36 @@ def ungroup_type(ty):
     return ty
 
 
+def loan_outputs(name, ty):
+    """Project tuples passed by value. A reference or a named type stops the walk."""
+    pending = [(name, ty)]
+    while pending:
+        name, ty = pending.pop()
+        ty = ungroup_type(ty)
+        if ty and ty[0][0] == "(" and over(ty, 0) == len(ty):
+            fields = split(ty[1:-1])
+            for index in reversed(range(len(fields))):
+                pending.append((f"{name}.{index}", fields[index]))
+            continue
+        # Pin<&mut T> can name any parameter, not just the receiver.
+        for i, (token, _) in enumerate(ty):
+            if token == "<":
+                end = i - 2 if i >= 2 and ty[i - 2][0] == ty[i - 1][0] == ":" else i
+                if end and ty[end - 1][0] == "Pin" and ty[-1][0] == ">" and angle_end(ty, i) == len(ty):
+                    ty = ungroup_type(ty[i + 1 : -1])
+                break
+            if token != ":" and not is_name(token):
+                break
+        of = [t for t, _ in ty]
+        if of[:1] != ["&"]:
+            continue
+        start = 3 if of[1:2] == ["'"] else 1
+        if of[start : start + 1] == ["mut"] or of[start : start + 2] == ["pin", "mut"]:
+            yield name
+
+
 def outputs_of(fn):
-    """What the function gives back: `result`, and each `&mut` parameter by its name."""
+    """What the function gives back: `result`, and each mutable loan by its path."""
     returns = [t for t, _ in fn.returns]
     out = [] if returns in ([], ["(", ")"], ["!"]) else ["result"]
     for parameter in fn.parameters:
@@ -720,23 +749,8 @@ def outputs_of(fn):
             name, ty = ["self"], parameter[: words.index("self")]
         else:
             continue
-        ty = ungroup_type(ty)
-        # Pin<&mut T> can name any parameter, not just the receiver. Do not
-        # descend through a containing type or a tuple of pointers.
-        for i, (token, _) in enumerate(ty):
-            if token == "<":
-                end = i - 2 if i >= 2 and ty[i - 2][0] == ty[i - 1][0] == ":" else i
-                if end and ty[end - 1][0] == "Pin" and ty[-1][0] == ">" and angle_end(ty, i) == len(ty):
-                    ty = ungroup_type(ty[i + 1 : -1])
-                break
-            if token != ":" and not is_name(token):
-                break
-        of = [t for t, _ in ty]
-        if len(name) != 1 or of[:1] != ["&"]:
-            continue
-        start = 3 if of[1:2] == ["'"] else 1
-        if of[start : start + 1] == ["mut"] or of[start : start + 2] == ["pin", "mut"]:
-            out += name
+        if len(name) == 1:
+            out.extend(loan_outputs(name[0], ty))
     return out
 
 
@@ -764,12 +778,36 @@ def ends_lambda(toks, i):
 def speaks_of(toks, name):
     """Whether the text names an output, or a part of its raw form, as in `result-model`. A `x.old` is what the
     parameter was, so it doesn't count."""
+    root, *fields = name.split(".")
     for i, t in enumerate(toks):
-        before, after = toks[i - 1] if i else "", toks[i + 1 : i + 3]
-        if t.strip("«»") != name or before == "-" or before == "." and not ends_lambda(toks, i - 1):
+        if t.strip("«»") != root:
             continue
-        if name == "result" or after[:1] != ["-"] and after != [".", "old"] or after in (["-", "model"], ["-", "source"]):
-            return True
+        before = toks[i - 1] if i else ""
+        if before == "-" or before == "." and not ends_lambda(toks, i - 1):
+            continue
+        # Passing the whole tuple to a predicate names all its loans. A
+        # projection names only that branch, and `pair.0.old` names no output.
+        # Only peel parentheses opened directly around this path. In
+        # `(predicate p).0` the projection belongs to the predicate's result.
+        left, j = i, i + 1
+        for field in [*fields, None]:
+            while left and toks[left - 1] == "(" and j < len(toks) and toks[j] == ")":
+                left -= 1
+                j += 1
+            after = toks[j : j + 2]
+            if name == "result" or after in (["-", "model"], ["-", "source"]):
+                return True
+            if after[:1] != ["."]:
+                if after[:1] != ["-"]:
+                    return True
+                break
+            if field is None:
+                if after != [".", "old"]:
+                    return True
+                break
+            if after != [".", field]:
+                break
+            j += 2
     return False
 
 

@@ -29,20 +29,28 @@ class Models(unittest.TestCase):
         self.assertEqual(sorted(L.FOLDERS), sorted(P.MODELS))
 
     def test_every_folder_holds_a_lakefile_and_a_toolchain_file(self):
-        for model, sub in L.FOLDERS.items():
-            d = ROOT / model / sub
-            if not d.is_dir():
-                self.skipTest(f"{model} is not in this checkout")
-            self.assertTrue((d / "lakefile.lean").exists() or (d / "lakefile.toml").exists(), model)
-            self.assertTrue((d / "lean-toolchain").exists(), model)
+        for model, subs in L.FOLDERS.items():
+            for sub in subs:
+                d = ROOT / model / sub
+                if not d.is_dir():
+                    self.skipTest(f"{model} is not in this checkout")
+                self.assertTrue((d / "lakefile.lean").exists() or (d / "lakefile.toml").exists(), (model, sub))
+                self.assertTrue((d / "lean-toolchain").exists(), (model, sub))
+
+    def test_every_lakefile_of_the_windows_models_is_built(self):
+        found = {p.parent.relative_to(ROOT / "win-model").as_posix() for p in (ROOT / "win-model").glob("*/lean/lakefile.*")}
+        if not found:
+            self.skipTest("win-model is not in this checkout")
+        self.assertEqual(found, set(L.FOLDERS["win-model"]))
 
     def test_all_models_name_the_version_that_the_action_installs(self):
         action = (ROOT / ".github/actions/lean/action.yml").read_text(encoding="utf-8")
         version = re.search(r"VERSION: (\S+)", action).group(1)
-        for model, sub in L.FOLDERS.items():
-            d = ROOT / model / sub
-            if d.is_dir():
-                self.assertEqual(L.toolchain(d), version, model)
+        for model, subs in L.FOLDERS.items():
+            for sub in subs:
+                d = ROOT / model / sub
+                if d.is_dir():
+                    self.assertEqual(L.toolchain(d), version, (model, sub))
 
 
     @unittest.skipIf(os.name == "nt", "the action runs on Linux")
@@ -80,6 +88,26 @@ class Build(unittest.TestCase):
             self.assertEqual(L.build("ptx-model", root, runner(("4.33.1"), log)), 0)
         self.assertEqual(log[-1][0], ["lake", "build"])
         self.assertTrue(str(log[-1][1]).replace("\\", "/").endswith("ptx-model"))
+
+    def test_each_part_of_a_model_is_built_and_the_first_failure_ends_it(self):
+        parts = ["win-user/lean", "win-load/lean", "win-call/lean"]
+        for failing, built, status in ((None, parts, 0), ("win-load", parts[:2], 3), ("win-call", parts, 3)):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as root:
+                for part in parts:
+                    folder = Path(root) / "win-model" / part
+                    folder.mkdir(parents=True)
+                    (folder / "lean-toolchain").write_text("leanprover/lean4:v4.33.1\n")
+                log = []
+
+                def run(cmd, **kw):
+                    result = runner("4.33.1", log)(cmd, **kw)
+                    if cmd[:2] == ["lake", "build"] and failing and failing in str(kw["cwd"]):
+                        result.returncode = 3
+                    return result
+
+                self.assertEqual(L.build("win-model", root, run), status)
+                self.assertEqual([Path(cwd).relative_to(Path(root) / "win-model").as_posix()
+                                  for cmd, cwd in log if cmd[0] == "lake"], built)
 
     def test_arm64_runs_the_byte_load_probe_only_after_a_successful_build(self):
         for build, probe, expected in ((0, 0, 0), (0, 7, 7), (3, 0, 3)):

@@ -192,14 +192,49 @@ pub trait Run {
 pub fn apply<'a>(dst: &'a pin mut [u8], src: &pin const [u8], #[cfg(unix)] raw: (&mut u8)) {}
 pub fn pair(parts: (&mut u8, &u8)) {}
 pub fn pin<'a>(x: Pin<&'a mut u8>, y: (core::pin::Pin<(&mut u8)>), nested: Wrap<Pin<&mut u8>>) {}
-pub fn not_loans(pair: Pin<(&mut u8, &u8)>, single: (&mut u8,), shared: &Pin<&mut u8>) {}
+pub fn not_loans(pair: Pin<(&mut u8, &u8)>, wrapped: Option<(&mut u8,)>, shared: &Pin<&mut u8>) {}
 """
         with tempfile.TemporaryDirectory() as folder:
             make(folder, {"core/src/lib.rt": source})
             missing = {row.name: row.lacks for row in library.survey(folder)}
         self.assertEqual(missing, {"poll": ["self", "cx"], "other": ["self"], "shared": [],
-                                   "explicit": ["self"], "apply": ["dst", "raw"], "pair": [],
+                                   "explicit": ["self"], "apply": ["dst", "raw"], "pair": ["parts.0"],
                                    "pin": ["x", "y"], "not_loans": []})
+
+    def test_tuple_loans_are_checked_separately(self):
+        source = """
+pub fn write_through(t: (u8, &mut u8, bool)) ensures { t.1.new ≡ t.0 } { *t.1 = t.0; }
+pub fn leave_both(cells: (&mut dyn Cell, &mut dyn Cell))
+    ensures { cells.1.new ≡ cells.1.old } {}
+pub fn old_only(t: (&mut u8,)) -> u8 ensures { result ≡ t.0.old } { *t.0 }
+pub fn mixed<'a>(p: (Pin<&'a mut T>, (&u8, &pin mut T), &(&mut T,)))
+    ensures { p.0.new ≡ p.0.old } ensures { q.p.1.1.new ≡ p.1.1.old } {}
+pub fn whole(p: ((&mut T, &mut T), &mut T)) ensures { specs.kept p.0 } {}
+pub fn outer(p: &mut (&mut u8, &mut u8)) {}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            make(folder, {"core/src/lib.rt": source})
+            rows = library.survey(folder)
+        self.assertEqual(library.silent_lines(rows), [
+            "core::leave_both: cells.0", "core::mixed: p.1.1", "core::old_only: t.0",
+            "core::outer: p", "core::whole: p.1",
+        ])
+        self.assertEqual([r.as_dict()["said"] for r in rows if r.name == "write_through"], [["t.1"]])
+        self.assertIn("`core::leave_both: cells.0", library.compare(rows, [])[0][0])
+
+    def test_grouped_projections_name_only_the_loan_they_write(self):
+        source = """
+pub fn left(p: (&mut u8, &mut u8)) ensures { (p).0.new ≡ (p).0.old } {}
+pub fn deep(p: (u8, (&mut u8, &mut u8))) ensures { ((p.1).0).new ≡ p.0 } {}
+pub fn read(p: (&mut u8,)) -> u8 ensures { result ≡ (p.0).old } { *p.0 }
+pub fn both(p: (&mut u8, &mut u8)) ensures { (specs.pair p).0 } {}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            make(folder, {"core/src/lib.rt": source})
+            self.assertEqual(library.silent_lines(library.survey(folder)), [
+                "core::deep: p.1.1", "core::left: p.1", "core::read: p.0",
+            ])
+
     def test_what_a_parameter_was_is_no_output(self):
         self.assertEqual(self.lacks_of("old_only"), ["result", "self"])
 

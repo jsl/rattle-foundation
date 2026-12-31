@@ -80,7 +80,8 @@ run. Keep `review/report.json`, the proof streams and logs. Omit `--format markd
 version proved and the new one has an open goal or an error, each trial starts from the new inputs and
 puts back **one** old `ensures` clause or one changed braced `ghost` value. It uses fresh copies, not
 your checkout. For example, if `cost` and `fee` both lost an equality, the invoice might prove again
-with just `cost`'s equality restored and stay open with just `fee`'s. The comparison still exits 1.
+with just `cost`'s equality restored and stay open with just `fee`'s. Trials never change the exit code:
+1 for an open caller goal in a completed comparison, 2 for an incomplete comparison such as a refused build.
 
 `restoration.trials` gives both texts, the file, lines, library digest and outcome. A recovered goal
 requires a successful rerun, not just disappearance from an error list. That edit was sufficient in
@@ -89,8 +90,11 @@ Trials require the same `.rt` path in both trees. A removed or moved file appear
 its old name; the scanner doesn’t guess which declaration in another file replaced it.
 It skips ambiguous matches and files beyond its limits, doesn't expand macros or try combinations, and
 doesn't split conjunctions. Changes to spacing and comments alone don't use the budget.
-See `skipped` and `omitted` for unmatched ranges and trials over budget. A trial can itself fail to build
-or prove. As in the original comparison, the core-only mode assumes the library contracts.
+`skipped` and `omitted` concern unmatched ranges and trials over budget. `outside_scope` lists IDs in
+`changed_contracts` of other kinds of findings, such as changes to preconditions or `#[total]`. These
+are not trial counts: one postcondition can give several findings. Markdown lists goals left open after
+each failed trial; a goal missing from that list is not thereby proved. As in the original comparison,
+the core-only mode assumes the library contracts.
 
 For a single core-only library test, omit `--library`, use `rattle/library/core` in both trees as the positional
 arguments and give e.g. `--caller tests/sequences/slice_rows`. This rebuilds the contracts of `core` in each

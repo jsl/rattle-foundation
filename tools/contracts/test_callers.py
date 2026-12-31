@@ -74,7 +74,7 @@ impl B { fn price() ensures one { val ≡ 7 } { 7 } }'''
     def test_skip_a_scanner_limit_and_spend_the_budget_on_the_real_change(self):
         nested = b'macro_rules! m {' * 12 + b'}' * 12
         old = {'a.rt': nested, 'b.rt': b'fn f() ensures { a } {} fn g() ensures { b } {}'}
-        new = {'a.rt': nested + b' ', 'b.rt': b'fn f() ensures { /* note */ a\n } {} fn g() ensures { c } {}'}
+        new = {'a.rt': nested + b' ', 'b.rt': b'fn f() ensures /* note */ { {- detail -} a\n } {} fn g() ensures { c } {}'}
         report = {'before': {'status': 'proved'}, 'after': {'status': 'open'}}
         callers.restore(report, 1, old, new, lambda *_: {'status': 'open'})
         summary = report['restoration']
@@ -83,6 +83,92 @@ impl B { fn price() ensures one { val ≡ 7 } { 7 } }'''
         self.assertEqual([row['owner'] for row in summary['trials']], ['g'])
         self.assertEqual(summary['omitted'], 0)
         self.assertEqual(report['after']['status'], 'open')
+
+    def test_antt_comments_do_not_spend_a_trial_or_change_what_is_checked(self):
+        old = "fn f() ensures { ⊤ } {}\nfn g() -> u8 ensures { result ≡ 2 } { 2 }"
+        for comment in ("-- note", "{- outer {- inner -} note -}"):
+            with self.subTest(comment=comment):
+                new = old.replace("{ ⊤ }", "{\n    " + comment + "\n    ⊤\n}").replace("≡ 2", "≤ 2")
+                report = {'before': {'status': 'proved'}, 'after': {'status': 'open'}}
+                seen = []
+
+                def trial(tree, work, name):
+                    seen.append(tree['price.rt'].decode())
+                    return {'status': 'open'}
+
+                callers.restore(report, 1, {'price.rt': old.encode()}, {'price.rt': new.encode()}, trial)
+                self.assertEqual(seen, [new.replace("≤ 2", "≡ 2")])
+                self.assertEqual(report['restoration']['omitted'], 0)
+
+    def test_antt_delimiters_in_rattle_comments_cannot_hide_a_weaker_clause(self):
+        for comment in ('/* {- */', '/* -- */', '// {-\n', '/* outer /* {- */ inner */'):
+            with self.subTest(comment=comment):
+                old = 'fn f() -> u8 ensures ' + comment + ' exact { result ≡ 2 } { 2 }'
+                new = old.replace('≡ 2', '≤ 2')
+                (trial, text, i, j), = callers.reversions({'m.rt': old.encode()}, {'m.rt': new.encode()}, [])
+                self.assertEqual((trial['label'], text[:i] + trial['restored'] + text[j:]), ('exact', old))
+
+    def test_comment_gaps_separate_words_but_do_not_start_or_extend_line_comments(self):
+        old = b'ghost post = { f x };'
+        for gap in (b'{- note -}', b' {- -- /* -}', b' -- /*\n'):
+            with self.subTest(gap=gap):
+                new = old.replace(b'f x', b'f' + gap + b'x')
+                self.assertEqual(list(callers.reversions({'m.rt': old}, {'m.rt': new}, [])), [])
+                (trial, _, _, _), = callers.reversions({'m.rt': old.replace(b'f x', b'fx')}, {'m.rt': new}, [])
+                self.assertEqual(trial['restored'], '{ fx }')
+
+    def test_rattle_delimiters_inside_antt_cannot_hide_a_changed_clause(self):
+        for body in ('{- https://e.org -}\n result ≡ 2 {- } -}', '-- as in core/*\n result ≡ 2\n -- and */x'):
+            with self.subTest(body=body):
+                old = 'fn f() -> u8 ensures {\n ' + body + '\n } { 2 }'
+                new = old.replace('≡ 2', '≤ 2')
+                skipped = []
+                (trial, text, i, j), = callers.reversions({'m.rt': old.encode()}, {'m.rt': new.encode()}, skipped)
+                self.assertEqual(skipped, [])
+                self.assertEqual(text[:i] + trial['restored'] + text[j:], old)
+                plain = old.replace(body, 'result ≡ 2')
+                self.assertEqual(list(callers.reversions({'m.rt': old.encode()}, {'m.rt': plain.encode()}, [])), [])
+
+    def test_rattle_delimiters_in_a_ghost_value_are_not_comments(self):
+        old = b'ghost post = { f x };'
+        new = b'ghost post = { f/* -- */ {- note -}\nx };'
+        (trial, text, i, j), = callers.reversions({'m.rt': old}, {'m.rt': new}, [])
+        self.assertEqual(text[:i] + trial['restored'] + text[j:], old.decode())
+
+    def test_comment_markers_in_a_ghost_string_still_change_the_trial(self):
+        old = b'ghost word = { "-- one" };'
+        new = b'ghost word = { "-- two" };'
+        (trial, text, start, end), = callers.reversions({'x.rt': old}, {'x.rt': new}, [])
+        self.assertEqual((text[:start] + trial['restored'] + text[end:]).encode(), old)
+
+    def test_a_failed_trial_says_what_is_open_not_that_the_missing_goal_proved(self):
+        before = {'x.rt': b'fn f() ensures { exact } {}'}
+        after = {'x.rt': b'fn f() requires { positive } ensures { weaker } {}'}
+        report = dict(status='compared', scope='caller', before={'status': 'proved'}, after={'status': 'open'},
+                      changed_contracts=callers.findings(before, after))
+        callers.restore(report, 1, before, after, lambda *_: {'status': 'open', 'goals': {'g::returns': 'value'}})
+        text = callers.markdown(report)
+        self.assertIn('still open: g::returns', text)
+        self.assertNotIn('proved again:', text)
+        self.assertIn('outside restoration scope: 1', text)
+        (number,) = report['restoration']['outside_scope']
+        self.assertEqual(report['changed_contracts'][number - 1]['clause'], 'requires')
+
+    def test_a_trial_only_report_can_have_no_eligible_change(self):
+        for mark in ('requires', 'ensures*', 'always', 'panics_only_if', 'total'):
+            with self.subTest(mark=mark):
+                new = 'fn f() {}'
+                if mark == 'total':
+                    old = '#[total] ' + new
+                else:
+                    old = 'fn f() ' + mark + ' { x } {}'
+                a, b = {'x.rt': old.encode()}, {'x.rt': new.encode()}
+                report = dict(status='incomplete', scope='caller', before={'status': 'proved'},
+                              after={'status': 'refused'}, changed_contracts=callers.findings(a, b))
+                callers.restore(report, 1, a, b, lambda *_: self.fail('no eligible clause'))
+                self.assertTrue(report['restoration']['outside_scope'])
+                self.assertIn('outside restoration scope:', callers.markdown(report))
+                self.assertEqual(callers.compare(report['before'], report['after'])[1], 2)
 
     def test_repeated_labels_are_not_paired_by_order(self):
         old = b'fn f() ensures { a } ensures { b } {}'
@@ -169,7 +255,7 @@ class PackageReview(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         for side in ('old', 'new'):
             for name, deps, below in [('prices', [], []), ('ledger', ['prices'], ['prices']),
                                       ('shop', ['ledger'], ['ledger', 'prices'])]:
@@ -219,12 +305,47 @@ class PackageReview(unittest.TestCase):
         self.assertIn(Path('prices'), names)
         own = next(row for row in report['selection'] if row['caller'] == 'prices')
         self.assertEqual(own['before'], [['prices_main', 'prices']])
+        local = callers.freeze(self.root / 'old', Path('prices'), 'prices', self.root / 'local')
+        external = callers.freeze(self.root / 'old', Path('shop'), 'prices', self.root / 'external')
+        self.assertIn('prices/src/lib.rt', local.fixed)
+        self.assertIn('prices/src/lib.rt', external.library)
+        self.assertEqual(local.revision, external.revision)
 
     def test_discovery_refuses_to_pool_different_libraries_with_the_same_name(self):
         import shutil
         shutil.copytree(self.root / 'new', self.root / 'old/unrelated')
         with self.assertRaisesRegex(ValueError, 'different libraries'):
             self.selection()
+
+    def test_explicit_callers_must_use_one_copy_of_one_library(self):
+        import shutil
+        args = SimpleNamespace(before=self.root / 'old', after=self.root / 'new', library='prices')
+        for root in (args.before, args.after):
+            shutil.copytree(root, self.root / (root.name + '-copy'))
+            shutil.move(self.root / (root.name + '-copy'), root / 'other')
+        batch = {'library_path': 'prices'}
+        with self.assertRaisesRegex(ValueError, 'different libraries'):
+            callers.review_project(args, Path('other/shop'), self.root / 'logs', {}, batch=batch)
+        self.assertFalse((self.root / 'logs').exists())
+
+    def test_edit_between_callers_stops_before_the_next_proof(self):
+        args = SimpleNamespace(before=self.root / 'old', after=self.root / 'new', library='prices')
+        batch = {'library_path': 'prices', 'library_digests': {}}
+        for side, root in [('before', args.before), ('after', args.after)]:
+            first = callers.freeze(root, Path('ledger'), 'prices', self.root / side)
+            batch['library_digests'][side] = first.revision
+        source = args.after / 'prices/src/lib.rt'
+        original = source.read_bytes()
+        source.write_text('pub fn changed() {}')
+        with self.assertRaisesRegex(ValueError, 'changed between callers'):
+            callers.review_project(args, Path('shop'), self.root / 'logs', {}, batch=batch)
+        source.write_bytes(original)
+        for root in (args.before, args.after):
+            manifest = root / 'prices/Rattle.json'
+            manifest.write_text(manifest.read_text() + '\n')
+        with self.assertRaisesRegex(ValueError, 'changed between callers'):
+            callers.review_project(args, Path('shop'), self.root / 'logs', {}, batch=batch)
+        self.assertFalse((self.root / 'logs').exists())
 
     def test_discovery_never_loads_an_archive_or_follows_a_package_link(self):
         path = self.root / 'old/shop/Rattle.json'
@@ -276,6 +397,10 @@ class PackageReview(unittest.TestCase):
         report = {}
         self.assertEqual(callers.review_packages(args, report), 1, report)
         project, = report['projects']
+        self.assertEqual(report['library_path'], 'prices')
+        for side in ('before', 'after'):
+            files = callers.snapshot(getattr(args, side), ['prices/**/*'])
+            self.assertEqual(report['library_digests'][side], callers.digest(files))
         self.assertEqual(project['observations'], [
             {'goal': 'shop::invoice::returns', 'before': 'proved', 'after': 'open'}])
         summary = callers.markdown(report)
@@ -288,7 +413,8 @@ class PackageReview(unittest.TestCase):
     def test_only_the_lost_equality_restores_the_invoice(self):
         tactic = b'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n'
         for side, price, other in [('old', 'ensures exact { result ≡ p }', '≡'), ('new', '', '≤')]:
-            prices = f'pub fn cost(p: u8) -> u8 {price} {{ p }} pub fn fee(p: u8) -> u8 ensures {{ result {other} p }} {{ p }}'
+            prices = (f'pub fn cost(p: u8) -> u8 {price} {{ p }} '
+                      f'pub fn fee(p: u8) -> u8 ensures /* {{- */ exact {{ result {other} p }} {{ p }}')
             shop = 'pub fn invoice(p: u8) -> u8 ensures { result ≡ p } { ledger::cost(p) }'
             for name, code in [('prices', prices), ('ledger', 'pub use prices::cost;'), ('shop', shop)]:
                 callers.write_tree(self.root / side / name, {'src/lib.rt': code.encode(), 'proofs/Lib.antt': tactic})
@@ -306,6 +432,7 @@ class PackageReview(unittest.TestCase):
         self.assertEqual(project['after']['status'], 'open')
         self.assertEqual(source.read_bytes(), saved)
         self.assertIn('proved again: shop::invoice::returns', callers.markdown(report))
+        self.assertIn('still open: shop::invoice::returns', callers.markdown(report))
 
     def test_the_copy_cannot_hide_a_left_out_or_rejected_input(self):
         old = self.root / 'old'
@@ -404,6 +531,32 @@ class PackageReview(unittest.TestCase):
         diff, code = callers.compare(self.proof('shop'), stopped)
         self.assertEqual(code, 1)
         self.assertIn({'goal': 'shop::sum::returns', 'before': 'open', 'after': 'not reported'}, diff['observations'])
+
+    def test_json_booleans_and_floats_cannot_confirm_a_proof(self):
+        for key, value in dict(version=1, goals=0, errors=0, exit_status=0).items():
+            for bad in (bool(value), float(value)):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    self.proof(**{key: bad})
+        with self.assertRaises(ValueError):
+            self.proof('ledger', goals=True)
+
+    def test_require_a_reason_but_skip_future_record_kinds(self):
+        final = dict(reason='prove-finished', version=1, target='x86_64-linux', exit_status=0,
+                     verdict='proved', errors=0, goals=0)
+        for reason in (None, '', 42, 'new-event'):
+            rows = map(json.dumps, [dict(version=1, reason=reason), final])
+            if reason == 'new-event':
+                self.assertEqual(callers.proof_result(rows, 0, self.routes, ['shop'])['status'], 'proved')
+            else:
+                with self.assertRaisesRegex(ValueError, 'reason'):
+                    callers.proof_result(rows, 0, self.routes, ['shop'])
+
+    def test_proof_evidence_belongs_to_this_graph(self):
+        for crate, declaration in [('unrelated', 'sum'), ('shop', ''), ('ledger', ' ')]:
+            with self.subTest(crate=crate, declaration=declaration), self.assertRaisesRegex(ValueError, 'checked'):
+                self.proof(checked=[dict(crate=crate, declaration=declaration)])
+        with self.assertRaisesRegex(ValueError, 'outside the proof graph'):
+            self.proof('unrelated')
 
     def test_no_positive_verdict_from_a_partial_run_or_an_assumption(self):
         for extra in (dict(assumed=['ffi']), dict(axioms=['choice']), dict(taken=['prices']),

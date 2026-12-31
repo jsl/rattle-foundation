@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
+# Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
 """Make a program that differs small, so that a report has ten lines and not three hundred.
 
@@ -99,20 +100,22 @@ class NotInteresting(ValueError):
 def reduce(source, interesting, calls=400, seconds=1800):
     """The smallest program found that `interesting` still accepts. `source` itself must be interesting."""
     budget = Budget(calls, seconds)
-    lines = source.rstrip("\n").split("\n")
-    if not budget.ask(interesting, "\n".join(lines) + "\n"):
+    if not budget.ask(interesting, source):
         raise NotInteresting("the program does not show the fault to begin with")
+    # Even a blank line can decide which panic location is reported. Don't
+    # change the input until the comparison accepts that change.
+    lines = source.splitlines(keepends=True)
     while True:
         before = len(lines)
-        lines = shrink_block(lines, lambda new: budget.ask(interesting, "\n".join(new) + "\n"))
+        # A candidate must still have a program to compile.
+        lines = shrink_block(lines, lambda new: bool(new) and budget.ask(interesting, "".join(new)))
         if len(lines) == before:
             break
     # blank lines and a few leftovers
-    before = "\n".join(lines) + "\n"
-    lines = [line for line in lines if line.strip()]
-    text = "\n".join(lines) + "\n"
+    before = "".join(lines)
+    text = "".join(line for line in lines if line.strip())
     # `before` is a text that `interesting` accepted; the text without blank lines only if it still shows the fault
-    return text if text == before or budget.ask(interesting, text) else before
+    return text if text and (text == before or budget.ask(interesting, text)) else before
 
 
 def kind_of(found):
@@ -164,8 +167,13 @@ def main(argv=None):
         features = None if options.features is None else [x for x in options.features.split(",") if x and x != "none"]
         text = generate.generate(options.seed, features)
     else:
-        text = options.file.read_text(encoding="utf-8").replace("\r\n", "\n")
-        text = text.replace(run.DIALECT, "", 1).lstrip("\n")
+        # run.keep writes one matching line in each file. The same string
+        # anywhere else can be program data, including in a raw string.
+        with options.file.open(encoding="utf-8", newline="") as saved:
+            first = saved.readline()
+            text = saved.read()
+        if first.rstrip("\r\n") not in ("", run.DIALECT.rstrip("\n")):
+            text = first + text
 
     # The first call checks the original under the same budget and with the same commands as every candidate.
     found = None

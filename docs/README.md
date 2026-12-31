@@ -22,3 +22,4 @@
 | How the project runs: rules, checks, past mistakes | [Project notes](project/README.md) |
 | How we merge from other trees | [SYNC](project/SYNC.md) |
 | What partner projects build with the preview | [Partners](partners.md) |
+| To use our name or logo, or pass our code on | [Name and logo](name-and-logo.md) |

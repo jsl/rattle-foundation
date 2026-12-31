@@ -92,6 +92,42 @@ echo 'fn worse(it: Missing) {}' >> broken/src/marks.rt
 grep -q 'nothing named `Missing`' errors
 [[ ! -e broken.jsonl ]]
 
+# Equal resolved types can give different lifetimes to a result. The body is deliberately no clue.
+copy loans
+cat >> loans/src/marks.rt <<'END'
+type Bytes<'a> = &'a [u16];
+pub fn left<'a, 'b>(x: Bytes<'a>, y: Bytes<'b>) -> Bytes<'a> { missing() }
+pub fn right<'a, 'b>(x: Bytes<'a>, y: Bytes<'b>) -> Bytes<'b> { missing() }
+pub fn both<'a>(x: &'a u16, y: &'a u16) -> &'a u16 { x }
+pub fn shorten<'a, 'b: 'a>(x: &'b str) -> &'a str { x }
+pub fn keep(f: fn(&u16) -> &u16, x: &mut u16) -> &mut u16 { x }
+pub fn wrap(x: &u16) -> Option<&u16> { Some(x) }
+pub fn pinned<'a>(x: &'a pin const u16) -> &'a pin const u16 { x }
+pub fn slices<'a, 'b>(x: &'a pin const [u16], y: &'b pin mut [u16]) -> &'b pin mut [u16] { y }
+pub fn shared_slice(x: &pin const [u16]) -> &pin const [u16] { x }
+pub fn forever<'a>(x: &'a u16, y: &'static u16) -> &'static u16 { y }
+pub struct Row(u16);
+impl Row {
+    pub fn item(&self, y: &u16) -> &u16 { &self.0 }
+}
+END
+contracts loans loans.jsonl
+loan() {
+    grep -F "\"path\":\"one_of_each::marks::$1\"" loans.jsonl | grep -qF "\"borrow_lifetimes\":{$2}"
+}
+loan left '"parameters":[0,1],"result":0,"outlives":[]'
+loan right '"parameters":[0,1],"result":1,"outlives":[]'
+loan both '"parameters":[0,0],"result":0,"outlives":[]'
+loan shorten '"parameters":[1],"result":0,"outlives":[{"longer":1,"shorter":0}]'
+loan forever '"parameters":[0,"static"],"result":"static","outlives":[]'
+loan keep '"parameters":[null,0],"result":0,"outlives":[]'
+loan impl-Row::item '"parameters":[0,1],"result":0,"outlives":[]'
+loan pinned '"parameters":[0],"result":0,"outlives":[]'
+loan slices '"parameters":[0,1],"result":1,"outlives":[]'
+loan shared_slice '"parameters":[0],"result":0,"outlives":[]'
+wrap=$(grep -F '"path":"one_of_each::marks::wrap"' loans.jsonl)
+[[ $wrap != *$'\n'* && $wrap != *'"borrow_lifetimes"'* ]] ||
+    fail "expected one wrap without an outer borrow"
 # The compiler decides what a name means.
 copy renamed
 sed -i 's/^type u8 = u64;/type u8 = u16;/' renamed/src/lib.rt

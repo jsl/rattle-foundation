@@ -292,6 +292,10 @@ class Other(unittest.TestCase):
         self.assertTrue(p["x86run"])
         self.assertIn("x86-run", p["required"])
 
+    def test_a_change_to_the_x86_lean_also_builds_the_windows_models_that_import_it(self):
+        self.assertEqual(plan(["x86-model/x86/lean/X86.lean"])["lean"], ["win-model", "x86-model"])
+        self.assertEqual(plan(["x86-model/x86-user/lean/X86User.lean"])["lean"], ["x86-model"])
+
     def test_the_merge_queue_adds_the_landing_gate_and_drops_the_pull_request_tests(self):
         p = plan(["antt/crates/core/src/lib.rs"], event="merge_group")
         self.assertIn("landing", p["required"])
@@ -412,6 +416,25 @@ class Workflow(unittest.TestCase):
             block = block[:block.index("runs-on")]
             self.assertIn("!failure()", block, job)
             self.assertIn("stage1-repo", block, job)
+
+    def test_the_compiler_build_does_not_wait_for_the_script_tests_and_a_red_one_still_blocks_the_merge(self):
+        def block(job):
+            found = self.text[self.text.index(f"\n  {job}:\n"):]
+            return found[:found.index("runs-on")]
+
+        def needs(job):
+            return re.search(r"^    needs: \[?([^]\n]*)", block(job), re.M).group(1).split(", ")
+
+        before = needs("rattle-compiler")
+        self.assertNotIn("stage1-scripts", before)
+        for job in before:  # nor through another job
+            if job != "plan":
+                self.assertEqual(needs(job), ["plan"], job)
+        self.assertIn("!failure()", block("rattle-compiler"))
+        self.assertIn("stage1-scripts", needs("rattle-select"))  # the tests and proofs still wait for it
+        # ci-ok runs always and fails on a required job that did not pass (other tests hold both)
+        self.assertLessEqual({"stage1-scripts", "rattle-compiler"}, set(needs("ci-ok")))
+        self.assertIn("stage1-scripts", P.ALWAYS)
 
     def test_the_antt_job_checks_the_framing_proof_with_the_checker_it_built(self):
         job = self.text[self.text.index("\n  antt-proofs:\n"):self.text.index("\n  stack-controls:\n")]

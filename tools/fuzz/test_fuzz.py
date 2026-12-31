@@ -319,6 +319,13 @@ class Reduce(unittest.TestCase):
         small = reduce.reduce(program, lambda text: "println!" in text)
         self.assertNotIn("\n\n", small)
 
+    def test_normalizing_a_program_cannot_create_or_destroy_the_initial_failure(self):
+        for source in ("fn main() {}", "fn main() {}\n\n"):
+            with self.subTest(source=source):
+                self.assertEqual(reduce.reduce(source, lambda text: text == source), source)
+                with self.assertRaises(reduce.NotInteresting):
+                    reduce.reduce(source, lambda text: text != source)
+
     def test_the_text_that_does_not_show_the_fault_is_refused(self):
         with self.assertRaises(ValueError):
             reduce.reduce(self.PROGRAM, lambda text: False)
@@ -706,6 +713,22 @@ class RealProcesses(unittest.TestCase):
     """The commands that night.py and the documentation give, really started, with the stand-in for the compiler. A fake runner
     had hidden that `--level -O3` ends with "expected one argument", and that a relative `--rattle` is not found from the
     temporary folder that the builds run in."""
+
+    def test_reduction_starts_with_the_same_program_from_either_saved_file(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            build = stand_in_compiler(folder)
+            body = '\nfn main() {\r\n    println!("{}", r#"header:\n#![dialect(Rust)]\n"#);\r}\r\n\n'
+            run.keep(Path(folder), 9, body, [])
+            original = Path(folder, "seed-9")
+            for name in ("p.rt", "p.rs"):
+                with self.subTest(name=name):
+                    out = Path(folder, "from-" + name)
+                    command = [sys.executable, "-B", str(HERE / "reduce.py"), "--rattle", str(build),
+                               "--file", str(original / name), "--level=-O3", "--out", str(out), "--max-builds", "1"]
+                    done = subprocess.run(command, cwd=folder, capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    for output in ("p.rt", "p.rs"):
+                        self.assertEqual((out / output).read_bytes(), (original / output).read_bytes())
 
     def test_reduce_py_takes_level_with_equals_and_a_relative_rattle(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

@@ -279,6 +279,8 @@ class Plan:
             self.docs = True
             return self.note(path, "model docs")
         self.lean.add(model)
+        if path.startswith("x86-model/x86/lean/"):
+            self.lean.add("win-model")  # win-call imports it
         self.note(path, f"lean model {model}" + (f" ({name})" if name else ""))
 
     # --- results

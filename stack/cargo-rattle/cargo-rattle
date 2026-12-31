@@ -17546,15 +17546,60 @@ def _st_numbers(f, consts, turn=0):
     return numbers
 
 
+def _st_bounds(kind):
+    if kind in _ST_SINTS:
+        half = 2 ** (_ST_SINTS[kind] - 1)
+        return -half, half - 1
+    return 0, 2 ** _ST_UINTS[kind] - 1
+
+
 def _st_integers(kind, numbers):
-    signed = kind in _ST_SINTS
-    bits = (_ST_SINTS if signed else _ST_UINTS)[kind]
-    low, high = (-2 ** (bits - 1), 2 ** (bits - 1) - 1) if signed else (0, 2 ** bits - 1)
-    wanted = [0, 1] + ([-1] if signed else []) + [2] + numbers
+    low, high = _st_bounds(kind)
+    wanted = [0, 1] + ([-1] if low < 0 else []) + [2] + numbers
     for n in numbers:
         wanted += [n - 1, n + 1]
     wanted += [high, low]
     return list(dict.fromkeys(v for v in wanted if low <= v <= high))[:10]
+
+
+def _st_input_literal(kind, text):
+    """One ground value of this type, or None for a term we can't interpret."""
+    # Each constructor application can itself be the argument of another:
+    # Ok (Some (negsuc 4)). Still require a whole literal at every level.
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    if kind == "bool" and text in ("true", "false"):
+        return text == "true"
+    if kind == "()" and text == "tt":
+        return ()
+    if kind in _ST_UINTS or kind in _ST_SINTS:
+        if re.fullmatch(_ST_NUMBER, text):
+            n = _st_number(text)
+        elif kind in _ST_SINTS and (m := re.fullmatch(r"(pos|negsuc)\s+(%s)" % _ST_NUMBER, text)):
+            n = _st_number(m[2])
+            if m[1] == "negsuc":
+                n = -n - 1
+        else:
+            return None
+        low, high = _st_bounds(kind)
+        return n if low <= n <= high else _ST_OUTSIDE
+    option = re.fullmatch(r"Option\s*<(.+)>", kind)
+    result = re.fullmatch(r"Result\s*<(.+)>", kind)
+    if option and text == "None":
+        return ("None",)
+    if option or result:
+        tags = ["Some"] if option else ["Ok", "Err"]
+        arms = _st_type_args((option or result)[1])
+        parts = text.split(None, 1)
+        if len(arms) == len(tags) and len(parts) == 2 and parts[0] in tags:
+            value = _st_input_literal(arms[tags.index(parts[0])], parts[1])
+            if value is None or value is _ST_OUTSIDE:
+                return value
+            return (parts[0], value)
+    return None
+
+
+_ST_OUTSIDE = object()
 
 
 class _StTypes:
@@ -17576,25 +17621,40 @@ class _StTypes:
         return local
 
     def inputs(self, f, kinds):
-        """Apply simple Option requirements before the product. Do not constrain a mutable loan's final value."""
+        """Use literal requirements before the bounded product, never on final values."""
+        guards = {}
+        for text in f.texts("requires"):
+            body = re.sub(r"--[^\n]*", "", text[text.index("{") + 1:text.rindex("}")]).strip()
+            sides = re.split(r"\s*([≡≢])\s*", body)
+            if len(sides) == 3:
+                left, op, right = sides
+                guards.setdefault(left, []).append((op, right))
+                guards.setdefault(right, []).append((op, left))
         domains = []
         for (name, _, how), kind in zip(f.params, kinds):
+            param = name + {"own": "", "ref": ".now", "mut": ".old"}[how]
+            choices = self.values(kind)
             option = re.fullmatch(r"Option\s*<(.+)>", kind)
             inner = option and option[1].strip()
-            if inner not in _ST_UINTS and inner not in _ST_SINTS:
-                domains.append(self.values(kind))
-                continue
-            # Keep ordinary values first. A number from the result or another
-            # parameter must not crowd out Some(0) before the product is tried.
-            param = name + {"own": "", "ref": ".now", "mut": ".old"}[how]
-            choices = [("None",)] + [("Some", v) for v in self.values(inner, 1)]
-            for text in f.texts("requires"):
-                body = re.sub(r"--[^\n]*", "", text[text.index("{") + 1:text.rindex("}")]).strip()
-                match = re.fullmatch(r"(\S+?)\s*([≡≢])\s*(?:None|Some\s+(%s))" % _ST_NUMBER, body)
-                if match and match[1] == param:
-                    literal = ("Some", _st_number(match[3])) if match[3] else ("None",)
-                    choices = [v for v in choices if (v == literal) == (match[2] == "≡")]
-            domains.append(choices[:6] if choices[:1] == [("None",)] else choices[:5])
+            if inner in _ST_UINTS or inner in _ST_SINTS:
+                # Filter before truncation so excluding a common value still
+                # leaves five payloads to try, in their usual order.
+                choices = [("None",)] + [("Some", v) for v in self.values(inner, 1)]
+            required, excluded = [], []
+            for op, text in guards.get(param, ()):
+                literal = _st_input_literal(kind, text)
+                if literal is not None:
+                    (required if op == "≡" else excluded).append(literal)
+            # An exact requirement may lie outside the sample, but not outside
+            # the type. Intersect, rather than overwriting an earlier guard.
+            if required:
+                choices = [required[0]] if required[0] is not _ST_OUTSIDE and all(
+                    v == required[0] for v in required) else []
+            if excluded:
+                choices = [v for v in choices if v not in excluded]
+            if option:
+                choices = choices[:6] if choices[:1] == [("None",)] else choices[:5]
+            domains.append(choices)
         return domains
 
     def turns(self, f, kinds):

@@ -77,12 +77,28 @@ def is_word(c):
     return c.isalnum() or c == "_"
 
 
-def rt_tokens(text, *, offsets=None):
-    """Tokens as (text, line). Optionally keep their character ranges in a parallel list."""
+def _opens_antt(out):
+    """A clause head, a ghost's type or value, or an inline proof."""
+    tail = [t for t, _ in out[-4:]]
+    if tail[-2:] in (["prove", "!"], ["}", "="]):
+        return True
+    if len(tail) >= 3 and tail[-3] == "ghost" and tail[-1] in (":", "="):
+        return True
+    if tail and tail[-1] not in CLAUSES and is_word(tail[-1][:1] or " "):
+        tail.pop()  # label
+    if tail and tail[-1] == "*":
+        tail.pop()
+    return bool(tail) and tail[-1] in CLAUSES
+
+
+def rt_tokens(text, *, offsets=None, clauses=False):
+    """Tokens as (text, line), optionally with offsets. For restoration trials
+    switch comment syntax inside a clause or an isolated braced ghost value."""
     out = []
     n = len(text)
     i = 0
     line = 1
+    antt = 0
     while i < n:
         begin = i
         c = text[i]
@@ -91,17 +107,18 @@ def rt_tokens(text, *, offsets=None):
             i += 1
         elif c.isspace():
             i += 1
-        elif c == "/" and text.startswith("//", i):
+        elif (text.startswith("--", i) and text[i - 1] in " \t\r\n(){}.;,@⦃⦄" if antt else text.startswith("//", i)):
             j = text.find("\n", i)
             i = n if j < 0 else j
-        elif c == "/" and text.startswith("/*", i):
+        elif text.startswith("{-" if antt else "/*", i):
+            opening, closing = ("{-", "-}") if antt else ("/*", "*/")
             depth = 1
             i += 2
             while i < n and depth:
-                if text.startswith("/*", i):
+                if text.startswith(opening, i):
                     depth += 1
                     i += 2
-                elif text.startswith("*/", i):
+                elif text.startswith(closing, i):
                     depth -= 1
                     i += 2
                 else:
@@ -132,6 +149,10 @@ def rt_tokens(text, *, offsets=None):
             out.append((text[i:j], line))
             i = j
         else:
+            if clauses and c == "{" and (antt or not out or _opens_antt(out)):
+                antt += 1
+            elif c == "}" and antt:
+                antt -= 1
             out.append((c, line))
             i += 1
         if offsets is not None and len(offsets) < len(out):

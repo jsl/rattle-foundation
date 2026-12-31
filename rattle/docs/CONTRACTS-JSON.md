@@ -48,10 +48,19 @@ A **type** is `{"written", "resolved"}`. `written` is the source's text, or `nul
 | `bounds` | What the compiler assumes of them, wherever it is written, resolved: `T: core::clone::Clone` |
 | `parameters` | Each with `name` (what a clause calls it, or `null` for a pattern), `pattern` as written, `mode` and `type`. `mode` is `value`, `shared` (a clause says `x.now`), `mutable` (`x.old` and `x.new`), `pinned` or `variadic` |
 | `result` | A type. An `async` function's is what `.await` gives |
+| `borrow_lifetimes` | Only for a result that is itself a borrow. The outer lifetimes of the parameters and result, and lifetime pairs in the resolved generics. See below |
 | `clauses` | Its contract, below |
 | `contract_from` | `null`, or for a method of a trait's `impl` the path of the trait's method, whose clauses are its contract |
 | `clauses_complete` | `false` if `clauses` lacks those of `contract_from`, since that trait is in a crate whose source wasn't read. `cargo rattle` knows the traits of the package's other crates and of the standard library |
 | `antt` | Where its contract is in AnTT: `NAME-requires` and `NAME-ensures` in `module`, where `NAME` is `name` |
+
+For `fn right<'a, 'b>(x: &'a str, y: &'b str) -> &'b str`, `borrow_lifetimes` is
+`{"parameters":[0,1],"result":1,"outlives":[]}`. Numbers are slots in this signature only, including elided
+lifetimes. `"static"` means `'static`. A `null` marks a value without an outer borrow or a lifetime that
+isn't a slot or static. The parameters include the receiver. An entry `{"longer":1,"shorter":0}` records
+the bound `'b: 'a`, not equality. These are the compiler's header bounds between lifetimes, not type bounds
+or a transitive closure. No one can tell from equal slots alone which argument a body returns. Nested borrows
+and lifetimes bound by a function pointer aren't listed. Older compilers omit this key.
 
 A **clause** has `kind` (`requires`, `ensures`, `ghost`, `total_if`, `panics_only_if`, `always`, `canceled`, `spec` or `for`), `name` or `null`, `text`, `values`, `starred`, `inherited` and `at`, from its keyword to its closing brace.
 

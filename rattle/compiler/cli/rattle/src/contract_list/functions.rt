@@ -11,7 +11,7 @@ use base::Span;
 use syntax::{
     Access, Attribute, Clause, Function, Ident, Item, ItemKind, List, Parameter, PatternKind, Visibility,
 };
-use types::{FunctionRef, Head, Implementation, OwnerRef, ParameterRef, TypeRef};
+use types::{FunctionRef, Head, Implementation, Lifetime, Outlives, OwnerRef, ParameterRef, TypeRef};
 
 /// Also gives how many clauses it has, and adds the types that its signature mentions. It is `None` for a function
 /// that nobody wrote.
@@ -70,10 +70,50 @@ pub fn line<'a>(
         .list("clauses", &clauses)
         .text_or_null("contract_from", declared.map(|it| it.item().path().as_str()))
         .flag("clauses_complete", !matches!(contract, Some(None)));
+    if let Some(lifetime) = names::borrow_of(result) {
+        line = line.json("borrow_lifetimes", &borrow_lifetimes(function, lifetime));
+    }
     let antt = Object::new()
         .text("module", &module_of(function))
         .text("name", &statements::name_of(function.item().path()));
     Some((line.json("antt", &antt.end()).end(), count))
+}
+
+#[never_panics]
+fn lifetime_json(lifetime: Lifetime) -> String {
+    match lifetime {
+        Lifetime::Declared(index) => index.to_string(),
+        Lifetime::Static => String::from("\"static\""),
+        _ => String::from("null"),
+    }
+}
+
+/// Slots are local to this signature. Their spelling would conflate distinct elided lifetimes.
+#[never_panics]
+fn borrow_lifetimes(function: FunctionRef<'_>, result: Lifetime) -> String {
+    let (mut inputs, mut bounds) = (Vec::new(), Vec::new());
+    for ty in function.signature().parameters() {
+        inputs.push(match names::borrow_of(ty) {
+            Some(lifetime) => lifetime_json(lifetime),
+            None => String::from("null"),
+        });
+    }
+    // The header's pairs, not a search for every implied bound or a claim about the body.
+    for bound in function.item().generics().outlives() {
+        if let Outlives::Lifetime { longer, shorter } = *bound {
+            bounds.push(
+                Object::new()
+                    .json("longer", &lifetime_json(longer))
+                    .json("shorter", &lifetime_json(shorter))
+                    .end(),
+            );
+        }
+    }
+    Object::new()
+        .list("parameters", &inputs)
+        .json("result", &lifetime_json(result))
+        .list("outlives", &bounds)
+        .end()
 }
 
 /// A type as it is written and as it was resolved.

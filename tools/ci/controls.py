@@ -1087,8 +1087,25 @@ CONTROLS = [
     (".github/actions/lean/action.yml", "arm64-model/crosscheck/dmoracle/*", "arm64-model/crosscheck/*", "test_lean",
      "test_the_action_leaves_out_only_the_folder_with_the_other_projects_lean"),
     (CI + "lean.py", "    if want != have:", "    if False:", "test_lean", "test_another_installed_version_stops_before_lake_runs"),
-    (CI + "lean.py", '    if status or model != "arm64-model":', '    if True:', "test_lean",
+    (CI + "lean.py", '    if model != "arm64-model":', '    if True:', "test_lean",
      "test_arm64_runs_the_byte_load_probe_only_after_a_successful_build"),
+    # --- stack_rows.py: a row of stack/controls.py that no longer fits is named before its bugs are planted
+    (".github/scripts/stack_rows.py", "        elif texts[path].count(old) != 1:", "        elif not texts[path].count(old):",
+     "test_stack_rows", "test_a_text_that_is_there_twice_is_named"),
+    (".github/scripts/stack_rows.py", '            elif name.split("::")[-1] not in functions[crate]:', "            elif not functions[crate]:",
+     "test_stack_rows", "test_a_test_that_is_not_in_the_crate_is_named"),
+    (".github/scripts/stack_rows.py", '            if "tests::" in name:', "            if False:",
+     "test_stack_rows", "test_a_name_with_its_module_of_tests_is_named"),
+    # --- the compiler build must not wait for the script tests again
+    (WF, "    needs: [plan, rattle-stamp, stage1-repo, stage1-workflows, stage1-rust,", "    needs: [plan, rattle-stamp, stage1-repo, stage1-workflows, stage1-scripts, stage1-rust,",
+     "test_plan", "test_the_compiler_build_does_not_wait_for_the_script_tests_and_a_red_one_still_blocks_the_merge"),
+    # --- the Windows models: every part is built, also for a change to the x86 Lean that win-call imports
+    (CI + "lean.py", "    for sub in FOLDERS[model]:", "    for sub in FOLDERS[model][:1]:", "test_lean",
+     "test_each_part_of_a_model_is_built_and_the_first_failure_ends_it"),
+    (CI + "lean.py", "        if status:\n            return status", "        if False:\n            return status", "test_lean",
+     ("test_arm64_runs_the_byte_load_probe_only_after_a_successful_build", "test_each_part_of_a_model_is_built_and_the_first_failure_ends_it")),
+    (CI + "plan.py", '            self.lean.add("win-model")  # win-call imports it', "            pass",
+     "test_plan", "test_a_change_to_the_x86_lean_also_builds_the_windows_models_that_import_it"),
     # --- workflow_rules.py: the new rules
     (CI + "workflow_rules.py", "            if writes and not (cond and guarded(cond.group(1))):", "            if False:",
      "test_workflow_rules", ("test_a_write_job_that_a_pull_request_can_start_is_refused", "test_a_guard_that_only_looks_like_one_is_refused",

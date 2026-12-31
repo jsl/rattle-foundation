@@ -15,6 +15,7 @@ root:
   - .github
   - .gitignore
   - AGENTS.md
+  - CITATION.cff
   - CLAUDE.md
   - CODE_OF_CONDUCT.md
   - CONTRIBUTING.md

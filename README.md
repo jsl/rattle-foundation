@@ -265,6 +265,7 @@ Projects by other people that we build with, test for, or learn from. Each keeps
 | [RattleSQL](https://github.com/RattleSQL/RattleSQL) | SQLite rebuilt in Rattle: it reads database files today, and its integer decoder is proved | Building it with our previews, and writing down together what "safe after a crash" has to mean |
 | [sidewinder](https://github.com/BrianBland/sidewinder) | A node and block builder for the Base network, experimental and unaudited | Building it with our previews, and closing the gaps in the compiler that it runs into |
 | [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | An interpreter for Solana programs, proved equal to a written specification and tested against Agave. Its experimental compiler, Fang, has a proved checker that reads the machine code before it runs | Building and proving it before each release, with whatever is on its `main` that day |
+| [RattleView](https://github.com/lhassa8/rattleview) | A kit for writing native Mac apps in Rattle, in beta. Its Rattle code and its example apps are proved not to panic, overflow or run forever, and a tested Rust layer puts them on screen | Running its proofs, and 15 broken copies that have to be refused, with our compiler |
 | [rattlekit](https://github.com/ohernandezdev/rattlekit) | Editor support for VS Code, Neovim, Helix, Emacs, Zed and JetBrains, and a linter | Showing what `cargo rattle prove` says in the editor. It is optional there and still experimental |
 | [saadfikri's VS Code extension](https://github.com/saadfikri/rattle-mac) | Rattle in the editor, with its own language server | Bringing it together with [ours](https://github.com/rattle-foundation/vscode-rattle); saadfikri owns the language server |
 
@@ -343,4 +344,4 @@ Anthropic created [Rattle](https://github.com/anthropics/rattle) and released it
 
 ## License
 
-[Apache 2.0](LICENSE), copyright 2026 Anthropic PBC and the contributors of this project and of its predecessors; [NOTICE](NOTICE) says more, except where a folder's `NOTICE` or license file says otherwise.
+[Apache 2.0](LICENSE), copyright 2026 Anthropic PBC and the contributors of this project and of its predecessors; [NOTICE](NOTICE) says more, except where a folder's `NOTICE` or license file says otherwise. For our name and logo, see [Name and logo](docs/name-and-logo.md).

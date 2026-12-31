@@ -6,8 +6,8 @@
 use base::ItemId;
 use limits::TUPLE_WIDTH;
 use types::{
-    Access, BoundRef, Head, HeadRef, IntTy, ItemRef, KindRef, LangItem, Origin, ParameterRef, PartRef, Scalar, TraitRef,
-    TypeRef,
+    Access, BoundRef, Head, HeadRef, IntTy, ItemRef, KindRef, LangItem, Lifetime, Origin, ParameterRef, PartRef, Scalar,
+    TraitRef, TypeRef,
 };
 
 /// It takes the place of a part that no source could name.
@@ -64,6 +64,20 @@ pub fn mode_of(ty: TypeRef<'_>) -> &'static str {
             _ => "value",
         },
         _ => "value",
+    }
+}
+
+/// Only the outer borrow. For `&pin const T` and pinned slices the lifetime is on
+/// the reference inside `PinRef`, not on the wrapper. No other container is transparent.
+#[never_panics]
+pub fn borrow_of(ty: TypeRef<'_>) -> Option<Lifetime> {
+    let reference = match lang_of(ty) {
+        Some(LangItem::PinRef) => ty.only_child()?,
+        _ => ty,
+    };
+    match (mode_of(reference), reference.lifetimes()) {
+        ("shared" | "mutable" | "pinned", [lifetime]) => Some(*lifetime),
+        _ => None,
     }
 }
 

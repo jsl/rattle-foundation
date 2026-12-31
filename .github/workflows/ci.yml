@@ -694,7 +694,9 @@ jobs:
 
   rattle-compiler:
     name: Rattle, the compiler built from the change
-    needs: [plan, rattle-stamp, stage1-repo, stage1-workflows, stage1-scripts, stage1-rust, antt-fast, stack-tests, ci-controls]
+    # Not after the tests of the scripts: they take minutes that every compiler change would wait. A red one still
+    # blocks the merge (ci-ok needs them) and stops rattle-select, and with it the tests and proofs.
+    needs: [plan, rattle-stamp, stage1-repo, stage1-workflows, stage1-rust, antt-fast, stack-tests, ci-controls]
     if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' && github.event_name != 'merge_group' && fromJSON(needs.plan.outputs.plan).bazel.enabled && (fromJSON(needs.plan.outputs.plan).bazel.compiler || (fromJSON(needs.plan.outputs.plan).bazel.run && needs.rattle-stamp.outputs.fresh != 'true')) && !fromJSON(needs.plan.outputs.plan).draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 300

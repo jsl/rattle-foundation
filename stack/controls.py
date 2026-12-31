@@ -1095,9 +1095,7 @@ CONTROLS = [
      "asynch::a_loop_that_gives_up_leaves_the_others_serving_and_its_error_comes_when_none_accepts"),
     ("server", "server/src/asynch.rs",
      "Ok(Ok(n)) => drain.left -= n,", "Ok(Ok(_)) => {}",
-     # The flood fails too where the client gets 256 MiB out within DRAIN_TIME, which depends on the machine.
-     ("drain::a_drain_of_the_async_mode_ends_at_its_limits_at_a_stop_and_at_a_cut",
-      "?h2::side_by_side::ping_and_settings_floods_of_a_client_that_reads_nothing_end_at_the_write_timeout")),
+     "drain::a_drain_of_the_async_mode_ends_at_its_limits_at_a_stop_and_at_a_cut"),
     ("server", "server/src/asynch.rs",
      "        drain(&stream, &Gate::new(), &place.0.stopping, Drain::new(DRAIN_TIME, MAX_DRAIN)).await;", "        let _ = (&stream, &place);",
      ("drain::a_client_that_is_turned_away_reads_its_503_and_silent_ones_do_not_hold_the_accept_loop", "drain::a_switch_that_gets_no_thread_is_answered_whole_in_the_async_mode")),
