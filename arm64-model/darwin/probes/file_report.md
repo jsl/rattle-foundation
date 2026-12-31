@@ -83,9 +83,15 @@ proves the five fetched instructions return the natural sum in X0 for
 all incoming register values, using the low bytes of X0 and X1. In
 particular 255 plus 255 gives 510 with no wrap.
 
-The surrounding replay still checks one input. At step 115 after the
-buffer handoff this example reaches the two byte masks. The probe checks
-the two low bytes in file order and the five instruction words there.
+The surrounding replay still checks one input. Starting at the buffer
+handoff and counting from zero, [FileOperands.lean](../Darwin/FileOperands.lean)
+checks the two LDRB instructions at steps 43 and 104. They must address
+the file buffer and the next byte, in order. Between loads the first
+byte lives in X24. The checker follows both calls and checks each
+instruction for writes to X24 or the two input bytes. It derives X0
+and X1 at step 115 from these loads and the register copies. Replacing
+either load with a constant can give the right sum for 01 02 but
+fails this check. The five arithmetic instructions start at step 115.
 It continues from that execution to the first write, using the computed
 X0 as the number to validate. By `follow_sound` the same image and input
 also pass the output checker for that number.

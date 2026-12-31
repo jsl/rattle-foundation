@@ -99,7 +99,21 @@ def main(add, xor):
         swapped.write_bytes(image)
         check(root, swapped, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
         check(root, swapped, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
-        print("PASS 14 file checks and eight protocol controls")
+        # Both bytes still arrive at ADD for 01 02, even if a load or the
+        # saved first byte is replaced with a constant. Never execute
+        # these modified images on the host.
+        for offset, word in [
+            (0xc184, 0xd2800029),  # first LDRB -> MOVZ X9, #1
+            (0xc1cc, 0xd2800049),  # second LDRB -> MOVZ X9, #2
+            (0xc1c0, 0xd2800038),  # MOV X11,X17 -> MOVZ X24, #1
+        ]:
+            changed = root / f"constant-{offset:x}"
+            image = bytearray(good.read_bytes())
+            image[offset:offset+4] = word.to_bytes(4, "little")
+            changed.write_bytes(image)
+            check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
+            check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
+        print("PASS 20 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":

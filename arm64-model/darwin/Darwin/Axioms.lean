@@ -32,6 +32,7 @@ import Darwin.Selected
 import Darwin.Acknowledged
 import Darwin.Commands
 import Darwin.FileResult
+import Darwin.FileOperands
 import Darwin.FileKernel
 import Darwin.TinyReturn
 import Darwin.FixtureImports
