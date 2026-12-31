@@ -63,6 +63,22 @@ class Protocol(unittest.TestCase):
                          (1, "WRONG SUM | modeled stdout 300a"))
 
 
+def check_addresses(root, good):
+    # Keep both LDRBs. Replace ADD X0,X9,X17 with MOV X0,X9 so that
+    # the second load reads the first byte again.
+    image = bytearray(good.read_bytes())
+    if image[0xc1c4:0xc1c8] != bytes.fromhex("2001118b"):
+        raise SystemExit("expected ADD X0,X9,X17")
+    image[0xc1c4:0xc1c8] = bytes.fromhex("e00309aa")
+    repeated = root / "repeated-address"
+    repeated.write_bytes(image)
+    equal = bytes([1, 1])
+    check(root, good, equal, b"2\n", 0, "MATCH | modeled stdout 320a | ADD path validated", True)
+    check(root, repeated, equal, b"2\n", 0, "MATCH | modeled stdout 320a")
+    check(root, repeated, equal, b"2\n", 2, "INCONCLUSIVE | no validated addition path", True)
+    check(root, repeated, bytes([1, 2]), b"3\n", 1, "WRONG SUM | modeled stdout 320a")
+
+
 def main(add, xor):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -76,13 +92,15 @@ def main(add, xor):
             if hashlib.sha256(data).hexdigest() != digest:
                 raise SystemExit(f"wrong {dest.name} image")
             dest.write_bytes(data)
+        check_addresses(root, good)
         high = bytes([255, 255])
         check(root, good, high[:1], b"510\n", 2, "two-byte input")
         check(root, good, high + b"x", b"510\n", 2, "exceeds 2 bytes")
         check(root, good, high, b"0510\n", 2, "expectation exceeds 4 bytes")
         broken = root / "truncated"
         broken.write_bytes(good.read_bytes()[:128])
-        check(root, broken, high, b"510\n", 2, "INCONCLUSIVE")
+        check(root, broken, high, b"510\n", 2,
+              "INCONCLUSIVE | no validated output in the supported model")
         check(root, good, high, b"510\n", 0, "MATCH | modeled stdout 3531300a")
         check(root, good, high, b"510", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
         check(root, good, high, b"511\n", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
@@ -113,7 +131,7 @@ def main(add, xor):
             changed.write_bytes(image)
             check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
             check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
-        print("PASS 20 file checks and eight protocol controls")
+        print("PASS 24 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":
