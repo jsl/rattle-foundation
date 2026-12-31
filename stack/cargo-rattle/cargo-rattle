@@ -11097,6 +11097,91 @@ def _theorem_selection_lines(entries):
     return out
 
 
+# What `prove` keeps of where the bodies of a crate are, in the record's optional key `bodies`:
+#   {"format": 1, "crates": {CRATE: {"files": {REL: SHA-256}, "bodies": [[PATH, REL, FIRST LINE, LAST LINE]]}}}
+# from the crate's own `contract-list`, without its tests: the hash of each file as the compiler read it (its lines
+# `source`), and each function whose body is written in a file. REL is the file's path in the crate's folder. A crate
+# has no entry where the compiler wrote no such lines, or one of them can't be used.
+BODIES_FORMAT = 1
+_NO_BODIES = {
+    "no-verdict": "no verdict counts for the sources as they are now",
+    "no-hashes": "no listing names the contents of its files by a hash",
+    "selection": "the theorem is not shown to name the same selection as the listing",
+    "not-recorded": "no record says which bytes of %s the proof read",
+    "other-bytes": "the listing read other bytes of %s than the proof",
+    "edited": "%s is another file now than the one that was listed"}
+_BODIES_SAY = (
+    "a body is placed only where the SHA-256 of its file is the same in the listing, in the record of what the proof read "
+    "and on disk now. Such a hash says which bytes were read. It does not say that they are right, nor that another text "
+    "would give another program, nor which executable was made of them")
+
+
+def _bodies_of(lines, inside):
+    """The entry of one whole list, whose paths start with INSIDE, or None."""
+    files, bodies = {}, []
+    try:
+        for line in lines:
+            if line["reason"] == "source":
+                if not line["path"].startswith(inside) or not _SUM.fullmatch(line["sha256"]):
+                    return None
+                files[line["path"][len(inside):]] = line["sha256"]
+        for line in lines:
+            if line["reason"] == "function" and line["implementation"] == "written" and not line["from_macro"]:
+                at = line["at"]
+                rel = at["file"][len(inside):]
+                if not at["file"].startswith(inside) or rel not in files:
+                    return None
+                bodies.append([line["path"], rel, at["line"], at["end_line"]])
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return {"files": files, "bodies": bodies} if files else None
+
+
+def _placed_bodies(record, name, folder, counting, theorem):
+    """What `status` says of where the proved bodies of the crate NAME in FOLDER are. COUNTING are the programs whose
+    verdict counts, and THEOREM is the answer of `_theorem_selections`. Every fact has to be there: the first that is
+    missing or differs is the answer."""
+    def none(why, file=None):
+        return {"placed": None, "why": why, "file": file}
+
+    kept = record.get("bodies") if record is not None else None
+    try:
+        entry = kept["crates"][name] if kept["format"] == BODIES_FORMAT else None
+        files, bodies = dict(entry["files"]), [(str(p), str(f), int(a), int(b)) for p, f, a, b in entry["bodies"]]
+    except (KeyError, TypeError, ValueError):
+        return none("no-hashes")
+    if not counting:
+        return none("no-verdict")
+    if any(e["state"] != "same" for e in theorem if e["program"] in counting) \
+            or not set(counting) <= {e["program"] for e in theorem}:
+        return none("selection")
+    for rel, listed in sorted(files.items()):
+        for program in counting:
+            read = record["programs"][program]["files"].get("%s:%s" % (name, rel))
+            if read != listed:
+                return none("not-recorded" if read is None else "other-bytes", rel)
+        if _sum_of(Path(folder) / rel) != listed:
+            return none("edited", rel)
+    named = record["programs"][counting[0]]["named"]
+    named = None if named is None else set(named.get(name, ()))
+    out = [{"function": path, "file": rel, "line": first, "end_line": last}
+           for path, rel, first, last in bodies
+           if named is not None and path.partition("::")[2].replace("::", "-") in named]
+    return {"placed": out, "others": len(bodies) - len(out)}
+
+
+def _placed_lines(found):
+    """`_placed_bodies` for a person."""
+    if found["placed"] is None:
+        why = _NO_BODIES[found["why"]]
+        return ["where the proved bodies are is unknown: " + (why % q(found["file"], 200) if found["file"] else why)]
+    out = ["the body proved of %s is lines %d to %d of %s" % (q(it["function"], 200), it["line"], it["end_line"],
+                                                           q(it["file"], 200)) for it in found["placed"]]
+    if found["others"]:
+        out.append("%d more bodies are listed, which the proof does not name" % found["others"])
+    return out
+
+
 def _kit_selections(record):
     """How many crates of the proof kit the verdicts of RECORD have a line for (the most of any program), or 0."""
     kept = _kept_selections(record) if record is not None and "selections" in record else None
@@ -11366,12 +11451,13 @@ def status_report(project, target, everything=False, compiler=None):
                 item["up_to"] = sorted({a["name"] for a in needs} | set(logic_axioms))
             functions.append(item)
         selection = _selection_of(record, no_record, name, state == "proved", system)
+        counting = sorted(covered.get(name, ())) if state == "proved" else []
+        theorem = _theorem_selections(record, name, counting, selection["entries"].get("without_tests"))
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
                               "selection": selection,
-                              "theorem_selection": _theorem_selections(
-                                  record, name, covered.get(name, ()) if state == "proved" else (),
-                                  selection["entries"].get("without_tests")),
+                              "theorem_selection": theorem,
+                              "bodies": _placed_bodies(record, name, c.folder, counting, theorem),
                               "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
                               "axioms": logic_axioms, "functions": functions})
@@ -11381,7 +11467,7 @@ def status_report(project, target, everything=False, compiler=None):
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
-              "selection_says": _SELECTION_SAYS,
+              "selection_says": _SELECTION_SAYS, "bodies_say": _BODIES_SAY,
               "kit_selections": _kit_selections(record),
               "crates": report_crates}
     if axioms:
@@ -11431,6 +11517,8 @@ def status_text(report):
         out.append("  " + c["why"])
         out += ["  " + line for line in _selection_lines(c["selection"])]
         out += ["  " + line for line in _theorem_selection_lines(c["theorem_selection"])]
+        if c["theorem_selection"]:  # without a record, the lines above say so already
+            out += ["  " + line for line in _placed_lines(c["bodies"])]
         for path in c["unproved_files"]:
             out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
@@ -11483,6 +11571,8 @@ def status_text(report):
         if report["kit_selections"]:
             out.append("%d crates from the proof kit: named by their theorems, not compared" % report["kit_selections"])
         out.append(report["selection_says"])
+        if any(c["bodies"]["placed"] for c in report["crates"]):
+            out.append(report["bodies_say"])
     return "\n".join(visible(line) for line in out)
 
 
@@ -12998,6 +13088,7 @@ class Prove:
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.compiler_foreign = []  # those that the compiler names, in the sources that this run proves
         self.listed = {}  # {crate: the lines of `contract-list` for it} (see `checked_functions`)
+        self.bodies = {}  # {crate: where its bodies are, and the hash of each file} (see `_bodies_of`)
         self.selected = {}  # {crate: the line `selection` of its list without tests, or None}
         self.selections = {}  # {program: what its verdict wrote of the theorems' selections} (see `_selections_beside`)
         self.listings = {}  # {crate: what the record keeps of each of its lists} (see `_selection_entry`)
@@ -13825,6 +13916,9 @@ class Prove:
                     raise ValueError("no whole list")
                 if not tests:
                     self.selected[name] = _selection_line(text, name)
+                    bodies = _bodies_of(lines, self.path(self.out / "in" / name) + "/")
+                    if bodies is not None:
+                        self.bodies[name] = bodies
                 more = [line["path"] for line in lines if line["reason"] == "function"
                         and line["implementation"] == "foreign"]
                 self.compiler_foreign += more
@@ -14225,7 +14319,9 @@ class Prove:
             most = dict(more, selections=selections)
             if _compact_size(selections) <= _LISTINGS_BYTES \
                     and len(_record_text(_project_key(self.project.folder), most)) <= _PROVE_KIT_TEXT:
-                return most
+                # the last to be added and the first to be left out: `status` then says that it has no hashes
+                all_of = dict(most, bodies={"format": BODIES_FORMAT, "crates": self.bodies}) if self.bodies else most
+                return all_of if len(_record_text(_project_key(self.project.folder), all_of)) <= _PROVE_KIT_TEXT else most
             say("Note", "`cargo rattle status` will not show what the theorems name: it is too large to keep", self.quiet)
             return more
         say("Note", "`cargo rattle status` will not show what the compiler listed of the crates: it is too large to keep",
