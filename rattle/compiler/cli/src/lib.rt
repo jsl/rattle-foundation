@@ -42,6 +42,9 @@ pub fn compile(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
         Step::Interface => steps::interface(arguments, pool),
         Step::CodegenInterface => steps::codegen_interface(arguments, pool),
         Step::Shims => steps::shims(arguments, pool),
+        Step::Mir if arguments.hash_output.is_some() => Err(String::from(
+            "error: the bootstrap compiler doesn't have `--hash-output`",
+        )),
         Step::Mir => steps::mir(arguments, pool),
         Step::Object => match arguments.level() {
             Level::Baseline => steps::object(arguments, pool),

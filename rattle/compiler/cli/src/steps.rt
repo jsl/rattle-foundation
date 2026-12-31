@@ -10,8 +10,7 @@ use crate::stored::{self, Input};
 use crate::{disk, messages, render, windows_link};
 use base::{ItemId, Name};
 use codegen::{BuildError, Unit};
-use driver::{Diagnostic, Loaded, Session, Tests};
-use encoding::Encode;
+use driver::{Loaded, Session, Tests};
 use engine::Mode;
 use files::Disk;
 use hosted::{Boundary, Image};
@@ -121,16 +120,41 @@ fn add_layouts(versions: &mut Versions, interface: &Interface, layouts: &Arc<Uni
 
 #[unconfined]
 pub fn mir(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let (session, mir) = check_mir(arguments, pool)?;
+    write_mir(arguments, session, mir)
+}
+
+/// What a file of a crate's MIR holds, and the session that made it.
+#[unconfined]
+pub fn check_mir(
+    arguments: &Arguments<'_>,
+    pool: &Pool,
+) -> Result<(Session, (Unit, Foreign)), String> {
     let mut session = open_lazily(arguments, arguments.tests, pool)?;
-    let mir = match session.check(pool) {
-        Ok(batches) => Ok((
-            whole_crate(&batches),
-            Foreign::new(session.foreign_functions()),
-        )),
-        Err(errors) => Err(errors),
-    };
+    let outcome = session.check(pool);
     check_layouts(arguments, &session)?;
-    finish(arguments, session, mir)
+    let batches = outcome.map_err(|errors| render::errors(&session, &errors))?;
+    let foreign = Foreign::new(session.foreign_functions());
+    Ok((session, (whole_crate(&batches), foreign)))
+}
+
+#[unconfined]
+pub fn write_mir(
+    arguments: &Arguments<'_>,
+    session: Session,
+    mir: (Unit, Foreign),
+) -> Result<(), String> {
+    let outcome = disk::write_with_limits(
+        arguments.output,
+        Kind::Mir,
+        Versions::none(),
+        arguments.limits,
+        &mir,
+    );
+
+    // As in `interface`.
+    std::mem::forget((session, mir));
+    outcome
 }
 
 #[unconfined]
@@ -640,27 +664,4 @@ pub fn whole_crate(batches: &[Arc<Unit>]) -> Unit {
         }
     }
     Unit::new(functions, declarations)
-}
-
-/// Writes the MIR, or else renders its errors.
-#[unconfined]
-fn finish<T: Encode>(
-    arguments: &Arguments<'_>,
-    session: Session,
-    output: Result<T, Vec<Diagnostic>>,
-) -> Result<(), String> {
-    let outcome = match &output {
-        Ok(output) => disk::write_with_limits(
-            arguments.output,
-            Kind::Mir,
-            Versions::none(),
-            arguments.limits,
-            output,
-        ),
-        Err(errors) => Err(render::errors(&session, errors)),
-    };
-
-    // As in `interface`.
-    std::mem::forget((session, output));
-    outcome
 }

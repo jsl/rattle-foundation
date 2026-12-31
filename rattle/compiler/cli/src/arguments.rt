@@ -98,6 +98,8 @@ options:
   --codegen-interface FILE  the codegen interface of a dependency
   --codegen-output FILE     where the interface step also writes the codegen interface
   --export-output FILE      where the bodies step also writes what `export` would
+  --hash-output FILE        where the mir step also writes the SHA-256 of each item, and of them all, as
+                            a line of JSON each (docs/CONTRACTS-JSON.md)
   --image FILE              what the system's linker made of the imports, foreign code and libc; for
                             link_windows, the DLL that holds the foreign code (a PE file for x86-64)
   --axiom PATH              let a verdict with an --image take the contracts of the foreign
@@ -277,6 +279,7 @@ pub struct Arguments<'a> {
     pub codegen_interfaces: Vec<&'a str>,
     pub codegen_output: Option<&'a str>,
     pub export_output: Option<&'a str>,
+    pub hash_output: Option<&'a str>,
     pub image: Option<&'a str>,
     pub axioms: Vec<&'a str>,
     /// Their names have dots, unlike a foreign function's path.
@@ -357,6 +360,7 @@ impl<'a> Arguments<'a> {
             codegen_interfaces: Vec::new(),
             codegen_output: None,
             export_output: None,
+            hash_output: None,
             image: None,
             axioms: Vec::new(),
             logic_axioms: Vec::new(),
@@ -500,6 +504,9 @@ impl<'a> Arguments<'a> {
         if arguments.codegen_output.is_some() && !matches!(arguments.step, Step::Interface) {
             return Err(String::from("error: only `interface` takes `--codegen-output`"));
         }
+        if arguments.hash_output.is_some() && !matches!(arguments.step, Step::Mir) {
+            return Err(String::from("error: only `mir` takes `--hash-output`"));
+        }
         if arguments.seed.is_some() && !matches!(arguments.step, Step::Interpret) {
             return Err(String::from("error: only `interpret` takes `--seed`"));
         }
@@ -601,7 +608,7 @@ impl<'a> Arguments<'a> {
 
     fn check_outputs(&self) -> Result<(), String> {
         let overwrites = |path: &str| format!("error: writing {path} would overwrite an input");
-        match self.codegen_output.or(self.export_output) {
+        match self.codegen_output.or(self.export_output).or(self.hash_output) {
             _ if self.may_read(self.output) => Err(overwrites(self.output)),
             Some(path) if self.may_read(path) => Err(overwrites(path)),
             Some(path) if path == self.output => Err(format!("error: both outputs are {path}")),
@@ -994,6 +1001,7 @@ impl<'a> Arguments<'a> {
             "--export-output" => return Err(format!("error: {value} doesn't end in `.rtg`")),
             "--codegen-output" if value.ends_with(".rtc") => self.codegen_output = Some(value),
             "--codegen-output" => return Err(format!("error: {value} doesn't end in `.rtc`")),
+            "--hash-output" => self.hash_output = Some(value),
             "--if-io-tests" => self.if_io_tests.push(value),
             "--image" => self.image = Some(value),
             "--axiom" if value.contains(".") => self.logic_axioms.push(value),

@@ -33,6 +33,7 @@ rattle_binary(
         "//compiler/backend/fallback",
         "//compiler/backend/link",
         "//compiler/backend/link/versions:link_versions",
+        "//compiler/backend/mir_hash",
         "//compiler/backend/object",
         "//compiler/backend/profile",
         "//compiler/backend/runtime",

@@ -1628,6 +1628,16 @@ files:
   - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`selections_beside`, and its removal with the list of axioms (#720)"}
   - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The option `--hash-output` of the `mir` step (#720)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The bootstrap compiler refuses `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`check_mir` and `write_mir`, the two halves of the `mir` step, since `--hash-output` hashes what is between them (#720)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `steps::write_mir` may do, which `steps::finish` did (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `mir` step with `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/testing.rt", "change": "edited", "why": "`hexadecimal` is public in the crate, for `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The program depends on `mir_hash` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `hashes::mir` may do (#720)"}
+  - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Lists the test and the files of `mir_hash` (#720)"}
+  - {"path": "rattle/compiler/backend/README.md", "change": "edited", "why": "Names `mir_hash` (#720)"}
   - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "`Module::is_left_out` is public, for the selection to say it (#720)"}
   - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`missing`: the paths that had no file (#720)"}
   - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `missing` (#720)"}

@@ -64,6 +64,26 @@ A verdict passes or fails whatever these lines say. It does fail if it can't wri
 
 Every step, whichever it is, first removes `OUTPUT.selections` beside the output that it is about to write, as it removes `OUTPUT.axioms`. So no list of an earlier verdict stays beside a newer file of this compiler. A compiler from before these lines doesn't know the file and leaves an old one where it is: `compiler` in the line `verdict` says which compiler wrote the list.
 
+## `mir-item` and `mir`
+
+These are not in the list of contracts. `rattle mir ROOT --hash-output FILE`, with the other options of the `mir` step, writes them beside the crate's MIR: a line `mir-item` for each item, in the order of their ids, and a line `mir` last. Without that line, the file was cut off. A step that fails, or that has no answer because a source changed while it ran, leaves no such file, and removes an earlier one.
+
+| Key of `mir-item` | Holds |
+|---|---|
+| `id`, `path`, `kind` | The compiler's number for the item, in hexadecimal, its own path, and `function` or `declaration`. A constant is a function here, and a type, an impl or a static is a declaration |
+| `hash` | The SHA-256 of `rattle mir item`, a line end, the kind, a line end, and the item's bytes in the file of MIR: its id, its name and its body |
+
+| Key of `mir` | Holds |
+|---|---|
+| `crate`, `items` | Its name, and how many lines `mir-item` there are |
+| `hash` | The SHA-256 of `rattle mir items`, a line end, `items` as 8 little-endian bytes, and the 32 bytes of each item's hash in the order of the lines. So the order of the source makes no difference |
+| `entry` | The id of `main` in the crate's root, or `null` |
+| `asm_functions` | The paths of each `asm fn`. MIR has the body that is written, and not the machine code that a proved program runs |
+| `under` | The `target`, and the `max_type_depth`, that this MIR was made for |
+| `compiler` | The hash of the compiler's sources |
+
+No proof covers these lines. Equal hashes mean the same bytes of MIR, and nothing about the source: `100` and `0x64` give one hash, and so do two bodies with other contracts. Two crates have the same checked MIR only if the other keys of `mir` agree too. MIR of a crate that prints where it panics has line numbers, so a comment can change its hash.
+
 ## `function`
 
 | Key | Holds |

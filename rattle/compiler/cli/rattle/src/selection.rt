@@ -53,7 +53,7 @@ pub fn read_by(session: &Session, texts: &Texts<'_>) -> Read {
 }
 
 #[never_panics]
-fn name_of(is_windows: bool) -> &'static str {
+pub fn name_of(is_windows: bool) -> &'static str {
     if is_windows { "x86_64-windows" } else { "x86_64-linux" }
 }
 

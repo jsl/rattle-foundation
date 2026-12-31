@@ -1,0 +1,77 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lists the hash of each item of a crate's MIR, and that of all of them, for tools. `docs/CONTRACTS-JSON.md` has the
+//! format.
+
+use crate::contract_list::json::Object;
+use crate::testing::hexadecimal;
+use base::ItemId;
+use cli::arguments::Arguments;
+use cli::{disk, header, steps};
+use codegen::Unit;
+use driver::Session;
+use mir_hash::Hashes;
+use pool::Pool;
+use types::ItemKind;
+
+/// Does the `mir` step too. The list is written last, so that it is never there without the MIR that it names; `run`
+/// has removed an earlier one.
+#[never_panics]
+#[unconfined]
+pub fn mir(arguments: &Arguments<'_>, path: &str, pool: &Pool) -> Result<(), String> {
+    let (session, mir) = steps::check_mir(arguments, pool)?;
+    let list = list_of(arguments, &session, &mir.0);
+    steps::write_mir(arguments, session, mir)?;
+    disk::write(path, list.as_bytes())
+}
+
+#[never_panics]
+fn list_of(arguments: &Arguments<'_>, session: &Session, unit: &Unit) -> String {
+    let hashes = Hashes::of(std::slice::from_ref(unit));
+    let main = ItemId::root(arguments.crate_name).child("main");
+
+    let (mut out, mut entry, mut asm_functions) = (String::new(), None, Vec::new());
+    for it in hashes.items() {
+        let id = format!("{:016x}", it.id.to_bits());
+        out.push_str(
+            &Object::line("mir-item")
+                .text("id", &id)
+                .text("path", it.name.as_str())
+                .text("kind", it.kind.as_str())
+                .text("hash", &hexadecimal(&it.hash))
+                .end(),
+        );
+        out.push('\n');
+        if it.id == main {
+            entry = Some(id);
+        }
+        if is_asm(session, it.id) {
+            asm_functions.push(String::from(it.name.as_str()));
+        }
+    }
+
+    let under = Object::new()
+        .text("target", crate::selection::name_of(session.configuration().is_windows))
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        .end();
+    out.push_str(
+        &Object::line("mir")
+            .text("crate", arguments.crate_name)
+            .number("items", hashes.items().len())
+            .text("hash", &hexadecimal(&hashes.whole()))
+            .text_or_null("entry", entry.as_deref())
+            .texts("asm_functions", &asm_functions)
+            .json("under", &under)
+            .text("compiler", header::source_hash())
+            .end(),
+    );
+    out.push('\n');
+    out
+}
+
+/// MIR has the body of an `asm fn` as it is written, and nothing there says that other code runs.
+#[never_panics]
+fn is_asm(session: &Session, id: ItemId) -> bool {
+    matches!(session.items().find(id), Some(item) if matches!(item.kind(), ItemKind::Function(it) if it.is_asm()))
+}
