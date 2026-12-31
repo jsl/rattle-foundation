@@ -144,6 +144,7 @@ allowances = [
   ("inputs::impl-Inputs::check_copy",
       calls_named [ "close", "fstat", "getcwd", "newfstatat", "openat", "read", "statx" ]),
   ("inputs::impl-Inputs::set_written_at", calls_named [ "getcwd" ]),
+  ("inputs::made_again", unrestricted),
   ("interpret::run", calls_named [ "close", "fstat", "openat", "read", "write" ]),
   ("lint::run", unrestricted),
   ("notes", calls_named [ "write" ]),

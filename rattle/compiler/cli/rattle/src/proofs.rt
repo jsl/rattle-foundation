@@ -12,7 +12,7 @@ use crate::contract_list::places::Texts;
 use crate::hashes;
 use crate::ids::{Ids, StoredIds};
 use crate::inputs::{Inputs, StoredInputs};
-use crate::selection::{self, StoredSelection};
+use crate::selection::{self, StoredNames};
 use crate::sources::Sources;
 use antt::{Interface, StoredInterface};
 use base::{IdVec, Name};
@@ -399,7 +399,8 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
             "error: a library's theorem isn't proved until its statics are typed: run the `typing` step on it, and give this step `--then-typing` to say so",
         ));
     }
-    inputs.add_own_interfaces(arguments, pool)?;
+    let given = inputs.add_own_interfaces(arguments, pool)?;
+    let names = (selection, selection::gives(arguments.crate_name, given));
 
     let proved = prover
         .check_theorem(
@@ -448,7 +449,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 arguments.output,
                 inputs,
                 Ids::new(),
-                selection,
+                names,
                 theorem,
                 &interface,
             )?;
@@ -467,7 +468,7 @@ fn write_theorem(
     path: &str,
     inputs: Inputs,
     ids: Ids,
-    selection: StoredSelection,
+    names: StoredNames,
     theorem: Layers,
     interface: &Interface,
 ) -> Result<(), String>
@@ -475,7 +476,7 @@ fn write_theorem(
 {
     let (records, rest) = Interface::split_records(interface.as_bytes());
     let ids = ids.with_own()?.into_stored();
-    let head = (((ids, selection), theorem), SharedBytes::from_vec(records.to_vec()));
+    let head = (((ids, names), theorem), SharedBytes::from_vec(records.to_vec()));
     write_before(known, path, inputs, head, rest)
 }
 
@@ -485,9 +486,9 @@ fn read_theorem(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     path: &str,
-) -> Result<(Inputs, (StoredIds, StoredSelection), Layers, StoredInterface), String> {
+) -> Result<(Inputs, (StoredIds, StoredNames), Layers, StoredInterface), String> {
     let (inputs, head, mut interface) = read_before(arguments, known, path)?;
-    let ((made, theorem), records): (((StoredIds, StoredSelection), Layers), SharedBytes) = head;
+    let ((made, theorem), records): (((StoredIds, StoredNames), Layers), SharedBytes) = head;
     interface.records = records.as_slice().to_vec();
     Ok((inputs, made, theorem, interface))
 }
@@ -546,7 +547,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
         contracts.push(whole);
     }
 
-    let (inputs, (made, selection), untyped, proved) = read_theorem(arguments, &known, path)?;
+    let (inputs, (made, names), untyped, proved) = read_theorem(arguments, &known, path)?;
     let theorem = prover
         .check_typing(
             untyped,
@@ -567,7 +568,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     let proved = read_stored(proved)?;
     let mut ids = Ids::new();
     ids.add_all(made.into_vec())?;
-    write_theorem(&known, arguments.output, inputs, ids, selection, theorem, &proved)?;
+    write_theorem(&known, arguments.output, inputs, ids, names, theorem, &proved)?;
     hashes::of_files(arguments, "typing", Vec::new())
 }
 
@@ -626,16 +627,16 @@ fn read_theorems(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     pool: &Pool,
-) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredSelection>), String> {
+) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredNames>), String> {
     let (mut made_from, mut crates, mut proved) = (Vec::new(), Vec::new(), Vec::new());
     let (mut ids, mut selections) = (Ids::new(), Vec::new());
     for file in pool.map(
         &arguments.inputs,
         |path| read_theorem(arguments, known, path),
     ) {
-        let (inputs, (made, selection), layers, interface) = file?;
+        let (inputs, (made, names), layers, interface) = file?;
         ids.add_all(made.into_vec())?;
-        selections.push(selection);
+        selections.push(names);
         made_from.push(inputs);
         crates.push(layers);
         proved.push(interface);
@@ -675,7 +676,7 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
 /// The selection each theorem names, beside the verdict's file. A disagreement gets a note; a failed write refuses.
 #[never_panics]
 #[unconfined]
-fn list_selections(arguments: &Arguments<'_>, selections: &[StoredSelection]) -> Result<(), String> {
+fn list_selections(arguments: &Arguments<'_>, selections: &[StoredNames]) -> Result<(), String> {
     let (list, notes) = selection::list_of(arguments, selections);
     for note in notes {
         disk::note(note)?;

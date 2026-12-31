@@ -24,6 +24,12 @@ type Checksums = IdVec<(), (Name, u64)>;
 /// The text, the target that it names, and the checksums that it has of the interfaces and the codegen interfaces.
 pub type StoredSelection = ((SharedBytes, Name), (Checksums, Checksums));
 
+/// The line `gives` of a theorem, its crate, and its checksums: none, the interface's, or that and the codegen interface's.
+pub type StoredGives = ((SharedBytes, Name), IdVec<(), u64>);
+
+/// What a theorem names of its own step: what that read, and what other crates should have read of this one.
+pub type StoredNames = (StoredSelection, StoredGives);
+
 /// The parts that the list of contracts has on its first line too. They come from the session that read the crate, and
 /// are not worked out again from the options.
 #[derive(Drop)]
@@ -125,7 +131,37 @@ fn listed(sums: &Checksums) -> Vec<String> {
 
 #[never_panics]
 pub fn text_of(selection: &StoredSelection) -> String {
-    String::from(std::str::from_utf8(selection.0.0.as_slice()).unwrap_or(""))
+    as_text(&selection.0.0)
+}
+
+#[never_panics]
+fn as_text(bytes: &SharedBytes) -> String {
+    String::from(std::str::from_utf8(bytes.as_slice()).unwrap_or(""))
+}
+
+/// The checksums of the interface and the codegen interface that the theorem's own source gives. The list of contracts
+/// has no such line, since it makes neither, so `selection` can stay the same text in both. Unlike that text, this one
+/// also changes with what another crate can see of the source.
+#[never_panics]
+pub fn gives(crate_name: &str, given: Option<(u64, Option<u64>)>) -> StoredGives {
+    let mut sums = IdVec::new();
+    if let Some((types, code)) = given {
+        sums.push(types);
+        if let Some(code) = code {
+            sums.push(code);
+        }
+    }
+    let text = Object::line("gives")
+        .text("crate", crate_name)
+        .json_or_null("interface", sum_at(&sums, 0))
+        .json_or_null("codegen_interface", sum_at(&sums, 1))
+        .end();
+    ((SharedBytes::from_vec(text.into_bytes()), Name::new(crate_name)), sums)
+}
+
+#[never_panics]
+fn sum_at(sums: &IdVec<(), u64>, position: usize) -> Option<String> {
+    sums.as_slice().get(position).map(|sum| quoted(&format!("{sum:016x}")))
 }
 
 /// What the loader looked at and `selection` leaves out: files that are no part of the crate, and paths that had no
@@ -148,10 +184,13 @@ pub fn looked_at(arguments: &Arguments<'_>, session: &Session, absent: &[String]
 
 /// The verdict's own line, those of its theorems as they are, and what to tell the user of them.
 #[never_panics]
-pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredSelection]) -> (String, Vec<&'static str>) {
+pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, Vec<&'static str>) {
     let (mut targets, mut notes) = (Vec::new(), Vec::new());
     let (mut interfaces, mut codegen_interfaces) = (Vec::new(), Vec::new());
-    for ((_, target), (types, code)) in theorems {
+    let (mut gives, mut given) = (Vec::new(), BTreeMap::new());
+    for (((_, target), (types, code)), ((text, krate), sums)) in theorems {
+        gives.push(as_text(text));
+        given.insert(krate.as_str(), sums);
         if !targets.contains(&target.as_str()) {
             targets.push(target.as_str());
         }
@@ -166,6 +205,10 @@ pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredSelection]) -> (Stri
     if !do_agree {
         notes.push("two theorems of this verdict read different interfaces of one crate");
     }
+    let owners_agree = agree_with_owners(&interfaces, &codegen_interfaces, &given);
+    if matches!(owners_agree, Some(false)) {
+        notes.push("a theorem of this verdict read another interface of a crate than the crate's own theorem gives");
+    }
 
     let mut out = Object::line("verdict")
         .text("crate", arguments.crate_name)
@@ -175,9 +218,11 @@ pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredSelection]) -> (Stri
         .number("theorems", theorems.len())
         .flag("one_target", has_one_target)
         .flag("dependents_agree", do_agree)
+        .json_or_null("owners_agree", owners_agree.map(|it| String::from(if it { "true" } else { "false" })))
+        .list("gives", &gives)
         .end();
     out.push('\n');
-    for it in theorems {
+    for (it, _) in theorems {
         out.push_str(&text_of(it));
         out.push('\n');
     }
@@ -198,4 +243,27 @@ fn agree(all: &[&Checksums]) -> bool {
         }
     }
     true
+}
+
+/// Whether each interface that a theorem read is the one that its crate's own theorem gives. There is no answer if none
+/// differs and a crate's theorem doesn't name one of them.
+#[never_panics]
+fn agree_with_owners(
+    interfaces: &[&Checksums],
+    codegen_interfaces: &[&Checksums],
+    given: &BTreeMap<&str, &IdVec<(), u64>>,
+) -> Option<bool> {
+    let mut knows_all = true;
+    for (position, lists) in [interfaces, codegen_interfaces].into_iter().enumerate() {
+        for sums in lists {
+            for (krate, sum) in sums.as_slice() {
+                match given.get(krate.as_str()).and_then(|own| own.as_slice().get(position)) {
+                    Some(own) if own != sum => return Some(false),
+                    Some(_) => {}
+                    None => knows_all = false,
+                }
+            }
+        }
+    }
+    if knows_all { Some(true) } else { None }
 }

@@ -60,6 +60,8 @@ It lacks what is in the files, the values of `--env`, the files of `specs/` and 
 | `theorems` | How many lines follow |
 | `one_target` | Whether the theorems name one target |
 | `dependents_agree` | Whether the theorems that read an interface of one crate read the same one. It doesn't say that this interface is of the source that the crate's own theorem is about |
+| `owners_agree` | Whether each interface that a theorem read is the one that its crate's own theorem gives: `false` if one differs, and `null` if none differs and a theorem doesn't say what it gives |
+| `gives` | The line `gives` of each theorem, in the same order: the `crate`, and the checksums of the `interface` and the `codegen_interface` that this theorem's own source gives, made again by the `theorem` step with its own options. They are the values that a dependent's `interfaces` and `codegen_interfaces` have, or `null` if the step could not make them. The `codegen_interface` is `null` too if the step was not given a `--codegen-interface` for each `--interface`, as for some crates of the library. A checksum finds damage and accidents. It is no digest, and it doesn't cover the interface file's first line |
 
 A verdict passes or fails whatever these lines say. It does fail if it can't write `OUTPUT.selections`, as it does for the list of its axioms when it has any, so that this compiler leaves no executable without the file.
 

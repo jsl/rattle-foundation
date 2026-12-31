@@ -149,32 +149,29 @@ impl Inputs {
         self.beside.is_empty() || has(&self.beside, &Name::new(extension), checksum(contents))
     }
 
-    /// An interface doesn't list its sources, so this makes both again for a verdict to compare.
+    /// An interface doesn't list its sources, so this makes both again for a verdict to compare. It also gives their
+    /// checksums, for the theorem to name. An `--untracked` step only names them, and does without if it can't make
+    /// them, so that it proves what it did before.
     #[never_panics]
     #[unconfined]
     pub fn add_own_interfaces(
         &mut self,
         arguments: &Arguments<'_>,
         pool: &Pool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<(u64, Option<u64>)>, String> {
+        // Without the layouts of all that the crate reads, its codegen interface isn't the one that other crates get.
+        let has_layouts = arguments.codegen_interfaces.len() == arguments.interfaces.len();
+        let named = |(types, code)| (types, if has_layouts { Some(code) } else { None });
         if arguments.is_untracked {
-            return Ok(());
+            return Ok(made_again(arguments, pool).ok().map(|it| named(it.2)));
         }
 
-        // A session that is resolved for proofs has no interface.
-        let (mut session, interfaces) = steps::open_summed(arguments, pool)?;
-        let (interface, layouts) = steps::both_interfaces(&mut session, pool)?;
+        let (session, interfaces, given) = made_again(arguments, pool)?;
         self.add_session(&session, &interfaces)?;
-
         let krate = Name::new(arguments.crate_name);
-        let (types, code) = (
-            steps::file_of_interface(&interface)?,
-            steps::file_of_layouts(arguments, &layouts),
-        );
-        self.own_interfaces
-            .push((krate.clone(), stored_checksum(&types)));
-        self.own_interfaces.push((krate, stored_checksum(&code)));
-        Ok(())
+        self.own_interfaces.push((krate.clone(), given.0));
+        self.own_interfaces.push((krate, given.1));
+        Ok(Some(named(given)))
     }
 
     /// Call this last, with the path of the file that these are about to be stored in. Only its folder is kept,
@@ -338,6 +335,21 @@ impl Inputs {
             by_path: HashMap::new(),
         }
     }
+}
+
+/// The crate's interface and codegen interface once more, as their checksums. A session that is resolved for proofs
+/// has neither.
+#[never_panics]
+#[unconfined]
+fn made_again(
+    arguments: &Arguments<'_>,
+    pool: &Pool,
+) -> Result<(Session, Vec<Summed>, (u64, u64)), String> {
+    let (mut session, interfaces) = steps::open_summed(arguments, pool)?;
+    let (interface, layouts) = steps::both_interfaces(&mut session, pool)?;
+    let types = steps::file_of_interface(&interface)?;
+    let code = steps::file_of_layouts(arguments, &layouts);
+    Ok((session, interfaces, (stored_checksum(&types), stored_checksum(&code))))
 }
 
 #[never_panics]
