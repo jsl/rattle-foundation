@@ -144,9 +144,10 @@ lines, alternate implementations, missing paths and different layouts
 can all give INCONCLUSIVE. Keep that separate from WRONG EXPECTATION,
 which means the stronger path succeeded and the expected bytes differ.
 
-To see why comparing output alone is weaker, run the following controls
-after building the model. All four paths copy two zeroes. Only one uses
-both addresses without an intervening write to a protected byte.
+The ARM64 model job runs these controls after a successful build.
+All four paths copy two zeroes. Only one uses both addresses without
+an intervening write to a protected byte. To run the controls by hand
+after building the model, use
 
 ```sh
 lake env lean --run darwin/probes/digit_pair_controls.lean
