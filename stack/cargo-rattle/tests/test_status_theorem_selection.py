@@ -129,6 +129,15 @@ class States(unittest.TestCase):
         self.assertEqual((entry["state"], entry["disagree"]), ("same", ["dependents_agree"]))
         self.assertIn("different interfaces", text)
 
+    def test_an_interface_that_its_owner_does_not_give_is_said(self):
+        entry, text = self.one(record(owners_agree=False))
+        self.assertEqual((entry["state"], entry["disagree"]), ("same", ["owners_agree"]))
+        self.assertIn("than that crate's own theorem gives", text)
+        for known in ({}, {"owners_agree": None}, {"owners_agree": True}):  # an older compiler has no such key
+            entry, text = self.one(record(**known))
+            self.assertEqual(entry["disagree"], [])
+            self.assertNotIn("own theorem gives", text)
+
     def test_words_that_no_line_may_have(self):
         for kept in (record(), record(theorem=line(target="moon")), record(one_target=False)):
             for word in ("same program", "same code", "unchanged", "contents", "proved", "verified", "covered"):

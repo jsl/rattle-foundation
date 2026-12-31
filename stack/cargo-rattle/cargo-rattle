@@ -11066,6 +11066,8 @@ def _theorem_selections(record, name, counting, listing):
             found["state"] = "same" if program in counting else "earlier"
         verdict = _line_of_names(entry["verdict"])
         found["disagree"] = [flag for flag in ("one_target", "dependents_agree") if verdict.get(flag) is not True]
+        if verdict.get("owners_agree") is False:  # null, or no key in an older compiler's: it doesn't know
+            found["disagree"].append("owners_agree")
     return out
 
 
@@ -11092,8 +11094,9 @@ def _theorem_selection_lines(entries):
         else:
             out.append("the theorem's selection is not compared: %s" % _NOT_COMPARED[e["why"]])
         for flag in e.get("disagree", ()):
-            out.append("  the verdict says that its theorems %s" % (
-                "name more than one target" if flag == "one_target" else "read different interfaces of one crate"))
+            out.append("  the verdict says that its theorems %s" % {
+                "one_target": "name more than one target", "dependents_agree": "read different interfaces of one crate",
+                "owners_agree": "read another interface of a crate than that crate's own theorem gives"}[flag])
     return out
 
 
