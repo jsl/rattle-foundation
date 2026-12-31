@@ -59,7 +59,8 @@ def main(add, xor):
         check(root, good, high, b"0510\n", 2, "expectation exceeds 4 bytes")
         broken = root / "truncated"
         broken.write_bytes(good.read_bytes()[:128])
-        check(root, broken, high, b"510\n", 2, "INCONCLUSIVE")
+        check(root, broken, high, b"510\n", 2,
+              "INCONCLUSIVE | no validated output in the supported model")
         check(root, good, high, b"510\n", 0, "MATCH | modeled stdout 3531300a")
         check(root, good, high, b"510", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
         check(root, good, high, b"511\n", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
