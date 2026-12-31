@@ -14281,7 +14281,9 @@ class Prove:
                     files[key] = _hash_file(path)
             manifests = {k: self.manifest_sums[k]
                          for k in _manifest_files(self.project, closure) if k in self.manifest_sums}
-            lists = {c: _named_functions(self.items[c]["pc"].theorem) for c in closure}
+            # PIECES: the names of a crate that is split are not among its exports, and without them `status` would
+            # say of each of its bodies that the proof does not name it
+            lists = {c: _named_functions(self.items[c]["pc"].theorem, pieces=True) for c in closure}
             entries[name] = {"verdict": _hash_file(verdict), "crates": closure, "files": files,
                              "manifests": manifests,
                              "features": {c: self.project.crate_features(c) for c in closure},

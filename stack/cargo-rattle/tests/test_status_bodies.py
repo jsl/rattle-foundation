@@ -79,6 +79,27 @@ class Bodies(unittest.TestCase):
             self.assertEqual((found["placed"], found["others"]), ([], 1))
             self.assertIn("1 more bodies", text)
 
+    def test_a_body_of_a_crate_that_is_split_is_named_by_the_proof(self):
+        # A crate of some hundred functions is proved in pieces, and its root module only re-exports their names. The
+        # record's list is made with `pieces=True`: without it the list is empty, and no body of the crate is placed.
+        import json
+        theorem = self.folder / "app.theorem"
+        root = cargo_rattle._exports_of(theorem)
+        root.parent.mkdir(parents=True, exist_ok=True)
+        own = root.stem + ".piece'"
+        root.write_bytes(b"--@ interface " + json.dumps({"exports": [], "uses": [
+            {"spelling": "v", "pub": True, "of": own + "0.v"}]}).encode() + b"\n")
+        self.assertEqual(cargo_rattle._named_functions(theorem), [])
+        named = cargo_rattle._named_functions(theorem, pieces=True)
+        self.assertEqual(named, ["v"])
+        self.record["programs"]["prog"]["named"] = {"app": named}
+        self.assertEqual(len(self.found()[0]["placed"]), 1)
+        self.record["programs"]["prog"]["named"] = {"app": cargo_rattle._named_functions(theorem)}
+        self.assertEqual((self.found()[0]["placed"], self.found()[0]["others"]), ([], 1))
+        # the one place that writes the record's list asks for the pieces
+        self.assertIn('_named_functions(self.items[c]["pc"].theorem, pieces=True)',
+                      Path(cargo_rattle.__file__).read_text(encoding="utf-8"))
+
     def test_a_list_without_hashes_or_with_an_odd_line_gives_no_entry(self):
         self.assertIsNone(cargo_rattle._bodies_of([it for it in LINES if it["reason"] != "source"], IN))
         for number, change in ((1, {"path": "elsewhere/lib.rs"}), (1, {"sha256": "12"}), (1, {"path": IN + "src/other.rs"}),
