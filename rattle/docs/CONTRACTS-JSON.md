@@ -23,7 +23,7 @@ A **type** is `{"written", "resolved"}`. `written` is the source's text, or `nul
 | Key | Holds |
 |---|---|
 | `crate`, `target`, `tests` | Its name, the target that it was read for, and whether the list has its tests |
-| `cfg` | The conditions that hold in the crate's `.rs` files, as this run used them: a list of strings such as `unix` or `target_os="linux"`, the lines of `rattle --print cfg` for the same options. See below |
+| `cfg` | The conditions that hold in the crate's `.rs` files, as this run used them: a list of strings such as `unix` or `target_os="linux"`, which `rattle --print cfg` prints one to a line for the same `--target`, `--crate-name`, `--feature`, `--no-debug-assertions` and `--tests`. See below |
 | `marks`, `unconfined` | The marks of the whole crate, such as `never_panics` or `total(derives)`, and whether its functions may do any IO unless they say otherwise |
 | `files` | Each source file that the compiler read, with its `path` and `module`, those of a `#[path]` too |
 | `included_files` | The files that `include_str!` and `include_bytes!` read |
@@ -33,10 +33,10 @@ A **type** is `{"written", "resolved"}`. `written` is the source's text, or `nul
 What a reader of `cfg` has to know:
 
 - It is about `.rs` files, and it is there for a crate that has none too. A `.rt` file can only ask for `test`, on an item, and its debug assertions are always on.
-- It is a list to show, or to compare with another. Don't decide a condition from it: `cfg(true)` holds, and `true` isn't in the list. Don't take an entry apart either, since the name of a feature stands in it as it was given, quotes and `=` too.
+- It is a list to show, or to compare with another. Don't decide a condition from it: `cfg(true)` holds, and `true` isn't in the list. Don't take an entry apart either, since the name of a feature stands in it as it was given, quotes, `=` and line breaks too.
 - With `--tests` it has `test`, and it and `files` are those of the build with tests. What the build without tests has is in the list without `--tests`.
 - `cfg` and `target` are two facts. Read each as it is, and don't work out one from the other.
-- Two crates with the same line can still be different programs. The line doesn't have the options that `cfg` can't ask for (`--edition`, `--env`, `--checks`, `--lossy-casts` and `--max-type-depth`), and it says nothing about what is in the files or in the interfaces of other crates.
+- Two crates with the same line can still be different programs. The line doesn't have the options that `cfg` can't ask for, such as `--edition`, `--env`, `--checks`, `--lossy-casts` and `--max-type-depth`, and it says nothing about what is in the files or in the interfaces of other crates. Nor does it say what a proof read: the list is made in a run of its own.
 
 ## `function`
 

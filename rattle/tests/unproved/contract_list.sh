@@ -105,11 +105,16 @@ has_conditions() {
     head -n 1 conditions.jsonl | grep -qF ",\"cfg\":[$conditions],\"marks\":" ||
         fail "\`cfg\` isn't what \`--print cfg\` lists for: $*"
 }
-for target in $("$rattle" --print target-list); do
+targets=$("$rattle" --print target-list)
+[[ -n $targets ]] || fail "\`--print target-list\` lists no target"
+for target in $targets; do
     has_conditions --target "$target"
-    head -n 1 conditions.jsonl | grep -qF "\"target\":\"$target\"" || fail "the list doesn't name $target"
+    # The list names its target. A second name for one target gives the list of the name that the list has.
+    name=$(head -n 1 conditions.jsonl | sed -E 's/^.*"crate":"one_of_each","target":"([^"]*)".*$/\1/')
+    contracts whole named.jsonl --target "$name" && cmp -s conditions.jsonl named.jsonl ||
+        fail "the list for $target names \`$name\`, and the list for that is another"
     has_conditions --target "$target" --tests
-    head -n 1 conditions.jsonl | grep -qF ',"test",' || fail "\`cfg\` of a list with tests lacks \`test\`"
+    head -n 1 conditions.jsonl | grep -q '"cfg":\[[^]]*"test"[],]' || fail "\`cfg\` of a list with tests lacks \`test\`"
     has_conditions --target "$target" --no-debug-assertions one_of_each
     ! head -n 1 conditions.jsonl | grep -qF '"debug_assertions"' || fail "\`cfg\` has a condition that is off"
     has_conditions --target "$target" --feature one_of_each/fast --feature one_of_each/'a="b\c"'
