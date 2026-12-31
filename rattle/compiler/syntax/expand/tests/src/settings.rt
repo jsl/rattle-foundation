@@ -63,3 +63,15 @@ fn a_crate_for_windows_has_windows_values() {
         assert!(holds(&configuration, setting.as_str()));
     }
 }
+
+/// `limits` compares this number with the logic's targets.
+#[test]
+fn each_target_has_the_logics_pointer_width() {
+    for is_windows in [false, true] {
+        let mut configuration = Configuration::without_features(Tests::Erased);
+        configuration.is_windows = is_windows;
+        let mut widths = configuration.settings();
+        widths.retain(|it| it.starts_with("target_pointer_width="));
+        assert_eq!(widths, vec![format!("target_pointer_width=\"{}\"", limits::POINTER_BITS)]);
+    }
+}
