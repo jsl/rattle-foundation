@@ -90,4 +90,25 @@ theorem full_write {image : ByteArray} {lo hi : BitVec 8} {line : List (BitVec 8
     simp [lineBytes]
   exact ⟨pos, (all_splits ok [line.length] (by simp) (by simpa using pos)).2.1⟩
 
+open Darwin.Call Darwin.Write
+
+/-- Track the file order through the reply, EOF and close. -/
+theorem input_order {image : ByteArray} {lo hi : BitVec 8} {line : List (BitVec 8)}
+    (ok : report image [lo, hi] = some line) :
+    ∃ s src, viaMain image (start image) s ∧
+      ReadReturn privateCell 4096 107 s (pair s (pack lo hi)) cell (.ok 2 [[lo, hi]]) ∧
+      ReadMoves (s.regs 1).toNat (pair s (pack lo hi)) src ∧
+      src.mem (s.regs 1).toNat = some lo ∧ src.mem ((s.regs 1).toNat + 1) = some hi := by
+  have pos := (full_write ok).1
+  obtain ⟨_,_,_,trace,_⟩ := all_splits ok [line.length] (by simp) (by simpa using pos)
+  obtain ⟨s,src,_,_,route,_,_,_,_,rd,_,moves,_⟩ := trace
+  rw [(bytes lo hi).1, (bytes lo hi).2] at rd
+  refine ⟨s,src,route,rd,moves,?_⟩
+  obtain ⟨_,_,_,bs,eq,_,data⟩ := read_success rd.toCallContract
+  simp at eq
+  subst bs
+  obtain ⟨_,_,_,_,_,_,_,_,kept⟩ := moves
+  exact ⟨(kept 0 (by decide)).trans (data 0 (by simp)),
+         (kept 1 (by decide)).trans (data 1 (by simp))⟩
+
 end Darwin.FileReport

@@ -16,20 +16,47 @@ The first command after setup checks one case. The second checks both
 fixture digests and runs the controls. Neither executes a supplied image.
 Use regular files. The driver reads at most one byte past the limits of
 1 MiB for the image, two bytes for the input and four for the expectation.
-It reports the image SHA-256 and both short files in hex. It passes the
-same snapshots to Lean. Require a zero exit code and the model-only result.
-A missing, unsupported or mismatching input cannot establish the claim.
+The Python driver refreshes the Lean imports and axiom check. It labels
+the result with the image SHA-256, input and expected bytes in hex, using
+the same snapshots it passes to Lean. The Lean helper alone is an internal
+protocol. Use the Python command to obtain a result.
 
-## What a match covers
+| Model result | Exit | Meaning for this input |
+| --- | --- | --- |
+| MATCH | 0 | The validated line is the sum and matches the expectation byte for byte. |
+| WRONG EXPECTATION | 1 | The validated line is the sum but differs from the supplied expectation. |
+| WRONG SUM | 1 | The validated number differs from the sum, even if the expectation predicts that number. |
+| INCONCLUSIVE | 2 | No validated output is available, or the input or tool failed. |
 
-In [FileReport.lean](../Darwin/FileReport.lean), `bytes` recovers both
-input bytes in order. `report_iff` identifies exactly the accepted pairs
-and their decimal output including LF. The command walk and entry checks
-run on the supplied bytes. The reported line comes from the acknowledged
-write observer. By `all_splits`, every positive split covering that line
-agrees and reaches an exit request with argument zero. `full_write` supplies
-one such split. If the exit service completes normally the status is zero.
-`reject_wrong` rules out a different line for that pair.
+Read the labeled line and exit status together. Require MATCH and exit
+zero for success. Require WRONG SUM or WRONG EXPECTATION and exit one
+for a mismatch. A failed search alone can never produce WRONG SUM.
+Treat crashes, interrupts, missing lines and conflicting results as
+inconclusive. A crash can also exit one.
+
+## What the model checks
+
+[FileResult.lean](../Darwin/FileResult.lean) reads up to four requested
+bytes at the first write. It treats the parsed decimal as a candidate.
+It rechecks the exact decimal format and LF, validates the command walk
+and replays all positive splits. `observed_iff` ties this computation to
+the existing verifier. `observed_writes` identifies the acknowledged
+bytes for every such split, including for a wrong sum. `classify_sound`
+separates the four cases. For WRONG SUM, apply
+[verify_sound](../Darwin/Commands.lean) to the constant function returning
+the validated number to obtain the trace to the exit request.
+
+In the runtime tests, the addition fixture cut to 128 bytes is
+inconclusive. For ff ff, the XOR fixture has validated output 30 0a,
+so the sum check fails.
+
+In [FileReport.lean](../Darwin/FileReport.lean), `input_order` follows
+the two bytes through EOF and close in a successful sum replay.
+`report_iff` identifies the accepted pairs and their decimal output.
+By `all_splits`, every positive split covering a reported sum reaches
+an exit request with argument zero. `full_write` supplies one such split.
+If the exit service completes normally the status is zero. `reject_wrong`
+rules out a different line for that pair.
 
 The [file-sum assumptions](../FILE-SUM.md#limits) apply, including the
 initial state, raw import targets, instruction model and scripted host calls.

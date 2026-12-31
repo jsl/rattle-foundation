@@ -59,15 +59,13 @@ def observeLine (b : ByteArray) (w : Word) (plan : List Nat) : Option (List (Bit
   let (seen,_) ← collect plan u
   return seen
 
-/-- Every positive split covering the line must give the decimal sum and
-    a newline. Input is the low two bytes of w, as in combined_sound. -/
-theorem observeLine_eq {b : ByteArray} {w : Word} (pass : combined b w = true)
-    (plan : List Nat) (total : plan.sum = (stdout (sumOf w)).length)
+/-- The output observer also applies when the checked value differs from the sum. -/
+theorem observeValue_eq {b : ByteArray} {w : Word} {value : Word → Nat}
+    (pass : combinedValue value b w = true)
+    (plan : List Nat) (total : plan.sum = (stdout (value w)).length)
     (pos : ∀ n ∈ plan, 0 < n) :
-    observeLine b w plan = some (stdout (sumOf w)) := by
-  have digits := decimal_utf8 (sumOf w) (by unfold sumOf; omega)
-  rw [← digits] at total ⊢
-  have ok : checkValue sumOf b w = true := (Bool.and_eq_true_iff.mp pass).2
+    observeLine b w plan = some (stdout (value w)) := by
+  have ok : checkValue value b w = true := (Bool.and_eq_true_iff.mp pass).2
   unfold checkValue at ok
   split at ok
   · contradiction
@@ -76,6 +74,8 @@ theorem observeLine_eq {b : ByteArray} {w : Word} (pass : combined b w = true)
     · contradiction
     · rename_i u first
       obtain ⟨good,all⟩ := Bool.and_eq_true_iff.mp ok
+      have digits := decimal_utf8 (value w) (line_bound good)
+      rw [← digits] at total ⊢
       have hit := List.all_eq_true.mp all plan ((mem_schedules ..).mpr ⟨total,pos⟩)
       obtain ⟨last,done⟩ := Option.isSome_iff_exists.mp hit
       have req := line_sound good
@@ -86,6 +86,14 @@ theorem observeLine_eq {b : ByteArray} {w : Word} (pass : combined b w = true)
         rw [req.2.1] at le
         simp [observeLine,boot,first,collect_finish done le]
       · contradiction
+
+/-- Every positive split covering the line must give the decimal sum and
+    a newline. Input is the low two bytes of w, as in combined_sound. -/
+theorem observeLine_eq {b : ByteArray} {w : Word} (pass : combined b w = true)
+    (plan : List Nat) (total : plan.sum = (stdout (sumOf w)).length)
+    (pos : ∀ n ∈ plan, 0 < n) :
+    observeLine b w plan = some (stdout (sumOf w)) :=
+  observeValue_eq (value := sumOf) pass plan total pos
 
 theorem rejectWrongOutput {b : ByteArray} {w : Word} {plan : List Nat}
     (total : plan.sum = (stdout (sumOf w)).length)
