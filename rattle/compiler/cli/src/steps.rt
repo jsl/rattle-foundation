@@ -397,7 +397,8 @@ pub fn open_with(arguments: &Arguments<'_>, tests: Tests, pool: &Pool) -> Result
     Ok(session)
 }
 
-/// Also gives the checksums of the interfaces that it read, unless the step is `--untracked`.
+/// Also gives the crate and the stored checksum of each interface that it read, in the order of the options, and
+/// then those of the codegen interfaces. A step that is `--untracked` sums no whole file.
 #[unconfined]
 pub fn open_summed(
     arguments: &Arguments<'_>,
@@ -419,8 +420,19 @@ pub fn open_lazily(
     tests: Tests,
     pool: &Pool,
 ) -> Result<Session, String> {
-    let (session, ..) = load(arguments, tests, Decoding::OnFirstUse, pool)?;
+    let (session, _) = open_lazily_summed(arguments, tests, pool)?;
     Ok(session)
+}
+
+/// Also gives what [`open_summed`] gives of an `--untracked` step.
+#[unconfined]
+pub fn open_lazily_summed(
+    arguments: &Arguments<'_>,
+    tests: Tests,
+    pool: &Pool,
+) -> Result<(Session, Vec<Summed>), String> {
+    let (session, _, sums) = load(arguments, tests, Decoding::OnFirstUse, pool)?;
+    Ok((session, sums))
 }
 
 /// The source of a crate that the step's crate uses, for a step that only reads it.
@@ -523,7 +535,7 @@ fn read_interfaces(
     for (outcome, path) in outcomes.into_iter().zip(&arguments.interfaces) {
         let (versions, interface, sum) = outcome?;
         used.add_dependency(&versions);
-        sums.extend(sum);
+        sums.push(sum);
         interfaces.push(match decoding {
             Decoding::AtOnce | Decoding::Summed => {
                 interface.rebuilt(pool).ok_or_else(|| disk::damaged(path))?
@@ -538,23 +550,15 @@ fn read_interfaces(
 fn read_interface(
     path: &str,
     decoding: Decoding,
-) -> Result<(Versions, Interface, Option<Summed>), String> {
+) -> Result<(Versions, Interface, Summed), String> {
     let file = disk::read(path)?;
-    let sum = sum_if_asked(path, &file, Kind::Interface, decoding)?;
+    let sum = sum_of(path, &file, Kind::Interface, decoding)?;
     let (versions, interface) = disk::interface_in(path, file)?;
     Ok((versions, interface, sum))
 }
 
-fn sum_if_asked(
-    path: &str,
-    file: &[u8],
-    kind: Kind,
-    decoding: Decoding,
-) -> Result<Option<Summed>, String> {
-    match decoding {
-        Decoding::Summed => Ok(Some(Summed::new(path, file, kind)?)),
-        Decoding::AtOnce | Decoding::OnFirstUse => Ok(None),
-    }
+fn sum_of(path: &str, file: &[u8], kind: Kind, decoding: Decoding) -> Result<Summed, String> {
+    Summed::new(path, file, kind, matches!(decoding, Decoding::Summed))
 }
 
 #[unconfined]
@@ -567,7 +571,7 @@ fn read_codegen_interfaces(
     let mut interfaces = Vec::new();
     for path in &arguments.codegen_interfaces {
         let file = disk::read(path)?;
-        sums.extend(sum_if_asked(path, &file, Kind::CodegenInterface, decoding)?);
+        sums.push(sum_of(path, &file, Kind::CodegenInterface, decoding)?);
         let (versions, layouts) = layouts_in(path, file, decoding)?;
         used.add_dependency(&versions);
         interfaces.push(layouts);

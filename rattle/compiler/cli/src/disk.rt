@@ -126,18 +126,19 @@ pub(crate) fn interface_in(path: &str, file: Vec<u8>) -> Result<(Versions, Inter
 pub struct Summed {
     pub path: String,
     pub krate: Name,
-    pub of_file: u64,
+    /// Of the whole file, if the step was asked to compare it later.
+    pub of_file: Option<u64>,
     /// The one that the file ends with.
     pub of_contents: u64,
 }
 
 impl Summed {
-    pub(crate) fn new(path: &str, file: &[u8], kind: Kind) -> Result<Self, String> {
+    pub(crate) fn new(path: &str, file: &[u8], kind: Kind, sums_file: bool) -> Result<Self, String> {
         let (versions, contents) = header::check(path, file, kind)?;
         Ok(Summed {
             path: String::from(path),
             krate: versions.krate(),
-            of_file: u64::from_le_bytes(encoding::checksum_of(file)),
+            of_file: if sums_file { Some(u64::from_le_bytes(encoding::checksum_of(file))) } else { None },
             of_contents: encoding::stored_checksum(contents),
         })
     }

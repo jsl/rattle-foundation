@@ -90,7 +90,7 @@ allowances = [
   ("steps::link_error", allocations),
   ("steps::read_codegen_interfaces", calls_named [ "close", "fstat", "openat", "read" ]),
   ("steps::read_interface", calls_named [ "close", "fstat", "openat", "read" ]),
-  ("steps::sum_if_asked", allocations),
+  ("steps::sum_of", allocations),
   ("steps::whole_crate", allocations),
   ("stored::choose", unrestricted),
   ("stored::crossings_in", allocations),

@@ -102,7 +102,9 @@ impl Inputs {
             }
         }
         for it in interfaces {
-            self.add_file(&it.path, it.of_file)?;
+            if let Some(sum) = it.of_file {
+                self.add_file(&it.path, sum)?;
+            }
         }
         Ok(())
     }
