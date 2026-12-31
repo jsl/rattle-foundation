@@ -11102,6 +11102,11 @@ def _theorem_selection_lines(entries):
 # from the crate's own `contract-list`, without its tests: the hash of each file as the compiler read it (its lines
 # `source`), and each function whose body is written in a file. REL is the file's path in the crate's folder. A crate
 # has no entry where the compiler wrote no such lines, or one of them can't be used.
+# With `proof`, what the crate's own proof steps said
+# that they read and wrote (`--hash-output`), or null where they said nothing that can be used:
+#   {"files": {REL: SHA-256}, "theorem": SHA-256, "typing": [the theorem that it read, the file that it wrote] or null,
+#    "proved": [the PATH of each body that is an item of the theorem's MIR and that the theorem doesn't leave out]}
+# `handed` beside `crates` is {PROGRAM: {CRATE: SHA-256 of the file that its verdict was given for the crate}}.
 BODIES_FORMAT = 1
 _NO_BODIES = {
     "no-verdict": "no verdict counts for the sources as they are now",
@@ -11109,10 +11114,13 @@ _NO_BODIES = {
     "selection": "the theorem is not shown to name the same selection as the listing",
     "not-recorded": "no record says which bytes of %s the proof read",
     "other-bytes": "the listing read other bytes of %s than the proof",
+    "no-proof-list": "no list of what the theorem's own step read was kept",
+    "other-theorem": "the verdict was given another file than the one that this list is about",
     "edited": "%s is another file now than the one that was listed"}
 _BODIES_SAY = (
-    "a body is placed only where the SHA-256 of its file is the same in the listing, in the record of what the proof read "
-    "and on disk now. Such a hash says which bytes were read. It does not say that they are right, nor that another text "
+    "a body is placed only where the SHA-256 of its file is the same in the listing, in the list that the theorem's own step "
+    "wrote, in the record of what the proof read and on disk now, and where that theorem is the one under the verdict and does "
+    "not leave the function out. Such a hash says which bytes were read. It does not say that they are right, nor that another text "
     "would give another program, nor which executable was made of them")
 
 
@@ -11137,6 +11145,40 @@ def _bodies_of(lines, inside):
     return {"files": files, "bodies": bodies} if files else None
 
 
+def _step_list(path, step, name, output):
+    """The lines of what the step STEP of the crate NAME wrote to `--hash-output` PATH, if it is whole and about the file
+    whose SHA-256 is OUTPUT, or None."""
+    try:
+        lines = _contract_lines(read_regular(path, _PROVE_CRATE_BYTES).decode("utf-8"))
+        last = lines.pop()
+        if (last["reason"], last["crate"], last["lines"]) == (step, name, len(lines)) and last["output"]["sha256"] == output:
+            return lines
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, SystemExit):
+        pass
+    return None
+
+
+def _proof_of(entry, theorem, typing, inside, theorem_sum, typing_sum):
+    """The entry `proof`, for the ENTRY of `_bodies_of`, from the lines THEOREM and TYPING of `_step_list`, or None. TYPING
+    and TYPING_SUM are None for a program, whose theorem goes to the verdict as it is."""
+    try:
+        files = {it["path"][len(inside):]: it["sha256"] for it in theorem
+                 if it["reason"] == "source" and it["kind"] in ("module", "included") and it["path"].startswith(inside)}
+        left, = [it for it in theorem if it["reason"] == "left-out"]  # an older compiler writes none
+        left, once, more = set(left["functions"]), set(), set()
+        for it in theorem:
+            if it["reason"] == "mir-item" and it["kind"] == "function":
+                (more if it["path"] in once else once).add(it["path"])
+        read = None
+        if typing_sum is not None:
+            read, = [it["sha256"] for it in typing if it["reason"] == "read"]
+            read = [read, typing_sum]
+        return {"files": files, "theorem": theorem_sum, "typing": read,
+                "proved": sorted({path for path, *_ in entry["bodies"]} & (once - more - left))}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _placed_bodies(record, name, folder, counting, theorem):
     """What `status` says of where the proved bodies of the crate NAME in FOLDER are. COUNTING are the programs whose
     verdict counts, and THEOREM is the answer of `_theorem_selections`. Every fact has to be there: the first that is
@@ -11150,6 +11192,15 @@ def _placed_bodies(record, name, folder, counting, theorem):
         files, bodies = dict(entry["files"]), [(str(p), str(f), int(a), int(b)) for p, f, a, b in entry["bodies"]]
     except (KeyError, TypeError, ValueError):
         return none("no-hashes")
+    try:
+        proof = entry["proof"]
+        read_by_theorem, proved, handed = dict(proof["files"]), set(proof["proved"]), dict(kept["handed"])
+        made = proof["theorem"]
+        if proof["typing"] is not None:
+            before, made = proof["typing"]
+            made = made if before == proof["theorem"] else None
+    except (KeyError, TypeError, ValueError):  # an older record, or an older compiler
+        proof = None
     if not counting:
         return none("no-verdict")
     if any(e["state"] != "same" for e in theorem if e["program"] in counting) \
@@ -11160,13 +11211,21 @@ def _placed_bodies(record, name, folder, counting, theorem):
             read = record["programs"][program]["files"].get("%s:%s" % (name, rel))
             if read != listed:
                 return none("not-recorded" if read is None else "other-bytes", rel)
+        if proof is not None and read_by_theorem.get(rel) != listed:
+            return none("other-bytes", rel)
         if _sum_of(Path(folder) / rel) != listed:
             return none("edited", rel)
+    if proof is None:
+        return none("no-proof-list")
+    if set(read_by_theorem) != set(files):
+        return none("other-bytes", min(set(read_by_theorem) ^ set(files)))
+    if made is None or any((handed.get(program) or {}).get(name) != made for program in counting):
+        return none("other-theorem")
     named = record["programs"][counting[0]]["named"]
     named = None if named is None else set(named.get(name, ()))
     out = [{"function": path, "file": rel, "line": first, "end_line": last}
            for path, rel, first, last in bodies
-           if named is not None and path.partition("::")[2].replace("::", "-") in named]
+           if named is not None and path.partition("::")[2].replace("::", "-") in named and path in proved]
     return {"placed": out, "others": len(bodies) - len(out)}
 
 
@@ -11178,7 +11237,7 @@ def _placed_lines(found):
     out = ["the body proved of %s is lines %d to %d of %s" % (q(it["function"], 200), it["line"], it["end_line"],
                                                            q(it["file"], 200)) for it in found["placed"]]
     if found["others"]:
-        out.append("%d more bodies are listed, which the proof does not name" % found["others"])
+        out.append("%d more bodies are listed, which the proof does not name or leaves out" % found["others"])
     return out
 
 
@@ -13089,6 +13148,7 @@ class Prove:
         self.compiler_foreign = []  # those that the compiler names, in the sources that this run proves
         self.listed = {}  # {crate: the lines of `contract-list` for it} (see `checked_functions`)
         self.bodies = {}  # {crate: where its bodies are, and the hash of each file} (see `_bodies_of`)
+        self.handed = {}  # {program: {crate: the hash of the file that its verdict was given for the crate}}
         self.selected = {}  # {crate: the line `selection` of its list without tests, or None}
         self.selections = {}  # {program: what its verdict wrote of the theorems' selections} (see `_selections_beside`)
         self.listings = {}  # {crate: what the record keeps of each of its lists} (see `_selection_entry`)
@@ -13837,6 +13897,26 @@ class Prove:
                 [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
                  Path(str(pc.contracts) + ".records")])
 
+    def hash_words(self, name, output):
+        """The words that ask a proof step for the list of what it reads and writes, beside its OUTPUT. A compiler whose
+        `contract-list` names no file by its hash may not know the option, and `status` could not use the list."""
+        return ["--hash-output", str(output) + ".hashes"] if name in self.bodies else []
+
+    def read_proof(self, item):
+        """Keeps what the proof steps of ITEM said of the files that they read and wrote. No verdict needs it."""
+        name, pc = item["crate"].name, item["pc"]
+        if name not in self.bodies:
+            return
+        lines, sums = {}, {}
+        for step, output in [("theorem", pc.theorem)] + ([] if item["crate"].kind == "bin" else [("typing", pc.typing)]):
+            beside, sums[step] = Path(str(output) + ".hashes"), self.made.get(str(output))
+            lines[step] = _step_list(beside, step, name, sums[step])
+            with contextlib.suppress(OSError):
+                beside.unlink()
+        if None not in lines.values():
+            self.bodies[name]["proof"] = _proof_of(self.bodies[name], lines["theorem"], lines.get("typing"),
+                                                   self.path(self.out / "in" / name) + "/", sums["theorem"], sums.get("typing"))
+
     def prove_crate(self, item):
         crate, pc = item["crate"], item["pc"]
         name, root = crate.name, self.path(crate.root)
@@ -13868,9 +13948,10 @@ class Prove:
                  self.project.folder, "proof of `%s` with its tests" % name, [pc.tests])
         lint = self.contract_lint_flags(item["own"])
         if crate.kind == "bin":
-            self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem]
+            self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem] + self.hash_words(name, pc.theorem)
                                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
                                  self.project.folder, "proof of `%s`" % name, [pc.theorem]), lint)
+            self.read_proof(item)
             return
         contracts = self.contracts_step(item, iface, contract_words, spec_option)
         if self.leaves_tests(crate):  # a program is always your own, so only a library comes here
@@ -13878,7 +13959,7 @@ class Prove:
         else:
             self.run_two(tests, contracts)
         own = contract_words + ["--contracts", pc.contracts]
-        self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
+        self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem] + self.hash_words(name, pc.theorem)
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
                       self.project.folder, "proof of `%s`" % name, [pc.theorem], lint_flags=lint)
         below = []
@@ -13886,10 +13967,11 @@ class Prove:
             for c in self.postorder_contracts(d):
                 if c not in below:
                     below.append(c)
-        self.run_step(["typing", "--crate-name", name, "--output", pc.typing]
+        self.run_step(["typing", "--crate-name", name, "--output", pc.typing] + self.hash_words(name, pc.typing)
                       + self.common(item) + [w for c in below for w in ("--contracts", self.contracts_of(c))]
                       + [pc.theorem],
                       self.project.folder, "typing of `%s`" % name, [pc.typing])
+        self.read_proof(item)
 
     def list_foreign(self, item, words, root):
         """The foreign functions that the compiler finds in the crate of ITEM, by its step `contract-list`. A scan of
@@ -14024,6 +14106,8 @@ class Prove:
                       + self.common(item, linux=True) + [w for b in bodies for w in ("--bodies", b)]
                       + files, self.project.folder, "verdict of `%s`" % crate.name, [pc.verdict])
         self.selections[crate.name] = _selections_beside(beside, order, self.items)
+        # as each of them was when its step had ended; `check_own` looks whether it still is
+        self.handed[crate.name] = {c: self.made.get(str(file)) for c, file in zip(order, files) if c in self.items}
         final = self.out / "bin" / crate.name
         final.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(pc.verdict, final)
@@ -14322,7 +14406,7 @@ class Prove:
             if _compact_size(selections) <= _LISTINGS_BYTES \
                     and len(_record_text(_project_key(self.project.folder), most)) <= _PROVE_KIT_TEXT:
                 # the last to be added and the first to be left out: `status` then says that it has no hashes
-                all_of = dict(most, bodies={"format": BODIES_FORMAT, "crates": self.bodies}) if self.bodies else most
+                all_of = dict(most, bodies={"format": BODIES_FORMAT, "crates": self.bodies, "handed": self.handed}) if self.bodies else most
                 return all_of if len(_record_text(_project_key(self.project.folder), all_of)) <= _PROVE_KIT_TEXT else most
             say("Note", "`cargo rattle status` will not show what the theorems name: it is too large to keep", self.quiet)
             return more
@@ -15673,6 +15757,9 @@ def _unfold_probe_argv(argv, probe_lib_rel, probe_out):
     while i < len(words):
         if words[i] == "--then-typing":
             i += 1
+            continue
+        if words[i] == "--hash-output":  # that list is of the proof itself
+            i += 2
             continue
         if words[i] == "--output" and i + 1 < len(words):
             out += ["--output", str(probe_out)]
