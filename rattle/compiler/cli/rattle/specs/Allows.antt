@@ -152,6 +152,7 @@ allowances = [
   ("proofs::contracts", unrestricted),
   ("proofs::known_logic_of", unrestricted),
   ("proofs::list_axioms", calls_named [ "close", "openat", "write" ]),
+  ("proofs::list_selections", calls_named [ "close", "openat", "write" ]),
   ("proofs::logic", unrestricted),
   ("proofs::note_limits", calls_named [ "write" ]),
   ("proofs::note_processor", calls_named [ "write" ]),

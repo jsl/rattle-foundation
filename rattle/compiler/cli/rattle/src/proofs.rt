@@ -8,8 +8,10 @@ ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 mod beside;
 
 use crate::axioms;
+use crate::contract_list::places::Texts;
 use crate::ids::{Ids, StoredIds};
 use crate::inputs::{Inputs, StoredInputs};
+use crate::selection::{self, StoredSelection};
 use crate::sources::Sources;
 use antt::{Interface, StoredInterface};
 use base::{IdVec, Name};
@@ -342,6 +344,9 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         lints::report(&session, arguments.lints_more)?;
     }
 
+    let texts = Texts::new(arguments.crate_name, &session);
+    let selection = selection::new(arguments, &session, &texts, &summed);
+
     let mir = whole_crate(&batches);
     let mut written = with_bodies(&mir, session.items());
     for item in session.items().added() {
@@ -433,6 +438,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
             arguments.output,
             inputs,
             Ids::new(),
+            selection,
             theorem,
             &interface,
         ),
@@ -446,6 +452,7 @@ fn write_theorem(
     path: &str,
     inputs: Inputs,
     ids: Ids,
+    selection: StoredSelection,
     theorem: Layers,
     interface: &Interface,
 ) -> Result<(), String>
@@ -453,7 +460,7 @@ fn write_theorem(
 {
     let (records, rest) = Interface::split_records(interface.as_bytes());
     let ids = ids.with_own()?.into_stored();
-    let head = ((ids, theorem), SharedBytes::from_vec(records.to_vec()));
+    let head = (((ids, selection), theorem), SharedBytes::from_vec(records.to_vec()));
     write_before(known, path, inputs, head, rest)
 }
 
@@ -463,11 +470,11 @@ fn read_theorem(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     path: &str,
-) -> Result<(Inputs, StoredIds, Layers, StoredInterface), String> {
+) -> Result<(Inputs, (StoredIds, StoredSelection), Layers, StoredInterface), String> {
     let (inputs, head, mut interface) = read_before(arguments, known, path)?;
-    let ((ids, theorem), records): ((StoredIds, Layers), SharedBytes) = head;
+    let ((made, theorem), records): (((StoredIds, StoredSelection), Layers), SharedBytes) = head;
     interface.records = records.as_slice().to_vec();
-    Ok((inputs, ids, theorem, interface))
+    Ok((inputs, made, theorem, interface))
 }
 
 /// A static's body may declare a closure's type, and an inherited method's says how it would call the default.
@@ -524,7 +531,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
         contracts.push(whole);
     }
 
-    let (inputs, made, untyped, proved) = read_theorem(arguments, &known, path)?;
+    let (inputs, (made, selection), untyped, proved) = read_theorem(arguments, &known, path)?;
     let theorem = prover
         .check_typing(
             untyped,
@@ -544,7 +551,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     let proved = read_stored(proved)?;
     let mut ids = Ids::new();
     ids.add_all(made.into_vec())?;
-    write_theorem(&known, arguments.output, inputs, ids, theorem, &proved)
+    write_theorem(&known, arguments.output, inputs, ids, selection, theorem, &proved)
 }
 
 /// antt compares the MIR in the theorems' files with what they prove.
@@ -553,7 +560,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     panics_only_if { AnttMayPanic }
 {
     let (prover, known) = start(arguments)?;
-    let (theorems, proved, ids) = read_theorems(arguments, &known, pool)?;
+    let (theorems, proved, ids, selections) = read_theorems(arguments, &known, pool)?;
 
     let verdict = prover
         .check_program(
@@ -576,6 +583,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         note_space(config)?;
     }
 
+    list_selections(arguments, &selections)?;
     let written = if arguments.writes_mir {
         list_axioms(arguments.output, &described)?;
         crate::proved::write_mir(arguments, verdict, ids)
@@ -583,28 +591,30 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         crate::proved::write_executable(arguments, &verdict, ids, config, &described, pool)
     };
     if let Err(message) = written {
-        disk::remove_old(&disk::axioms_beside(arguments.output))?;
+        disk::remove_old_lists(arguments.output)?;
         return Err(message);
     }
     Ok(())
 }
 
-/// All the crates' layers, each crate's interface, and the ids that their steps made.
+/// All the crates' layers, each crate's interface, the ids that their steps made, and what each theorem says that
+/// it read.
 #[never_panics]
 #[unconfined]
 fn read_theorems(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     pool: &Pool,
-) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids), String> {
+) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredSelection>), String> {
     let (mut made_from, mut crates, mut proved) = (Vec::new(), Vec::new(), Vec::new());
-    let mut ids = Ids::new();
+    let (mut ids, mut selections) = (Ids::new(), Vec::new());
     for file in pool.map(
         &arguments.inputs,
         |path| read_theorem(arguments, known, path),
     ) {
-        let (inputs, made, layers, interface) = file?;
+        let (inputs, (made, selection), layers, interface) = file?;
         ids.add_all(made.into_vec())?;
+        selections.push(selection);
         made_from.push(inputs);
         crates.push(layers);
         proved.push(interface);
@@ -613,7 +623,7 @@ fn read_theorems(
     for (path, inputs) in arguments.inputs.iter().zip(&made_from) {
         inputs.check_interfaces(path, &made_from)?;
     }
-    Ok((all_layers(crates), proved, ids))
+    Ok((all_layers(crates), proved, ids, selections))
 }
 
 /// For a program that calls foreign code.
@@ -622,7 +632,7 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
     panics_only_if { AnttMayPanic }
 {
     let (prover, known) = start(arguments)?;
-    let (theorems, proved, ids) = read_theorems(arguments, &known, pool)?;
+    let (theorems, proved, ids, selections) = read_theorems(arguments, &known, pool)?;
 
     let verdict = prover
         .check_assuming(theorems, &proved, arguments.crate_name, arguments.limits)
@@ -633,7 +643,23 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
         .map_err(without_sources)?;
     note_limits(verdict.limits())?;
     note_space(arguments.runtime())?;
-    crate::hosted::write_executable(arguments, &verdict, ids, &described, pool)
+    list_selections(arguments, &selections)?;
+    let written = crate::hosted::write_executable(arguments, &verdict, ids, &described, pool);
+    if written.is_err() {
+        disk::remove_old_lists(arguments.output)?;
+    }
+    written
+}
+
+/// The selection each theorem names, beside the verdict's file. A disagreement gets a note; a failed write refuses.
+#[never_panics]
+#[unconfined]
+fn list_selections(arguments: &Arguments<'_>, selections: &[StoredSelection]) -> Result<(), String> {
+    let (list, notes) = selection::list_of(arguments, selections);
+    for note in notes {
+        disk::note(note)?;
+    }
+    disk::write(&disk::selections_beside(arguments.output), list.as_bytes())
 }
 
 /// This and the notes come before the executable, so that none is left without them.

@@ -4,15 +4,19 @@
 //! Names what a step chose of a crate: its target, conditions, options, files and interfaces. `docs/CONTRACTS-JSON.md`
 //! has the format.
 //!
-//! No proof covers it, nothing here decides anything, and it holds nothing of what is in the sources.
+//! A theorem carries it beside what antt checks, and a verdict repeats it. No proof covers it, nothing here decides
+//! anything, and it holds nothing of what is in the sources: this text adds one reason for a proof's file to change,
+//! a change of one of these names, and no other.
 
-use crate::contract_list::json::Object;
+use crate::contract_list::json::{Object, quoted};
 use crate::contract_list::places::Texts;
 use base::{IdVec, Name};
 use cli::arguments::{Arguments, has_name};
 use cli::disk::Summed;
+use cli::header;
 use driver::{Session, Tests};
 use encoding::SharedBytes;
+use std::collections::BTreeMap;
 
 /// By crate, in the order of the options.
 type Checksums = IdVec<(), (Name, u64)>;
@@ -140,4 +144,58 @@ pub fn looked_at(arguments: &Arguments<'_>, session: &Session, absent: &[String]
         .texts("other_files", &others)
         .texts("absent", absent)
         .end()
+}
+
+/// The verdict's own line, those of its theorems as they are, and what to tell the user of them.
+#[never_panics]
+pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredSelection]) -> (String, Vec<&'static str>) {
+    let (mut targets, mut notes) = (Vec::new(), Vec::new());
+    let (mut interfaces, mut codegen_interfaces) = (Vec::new(), Vec::new());
+    for ((_, target), (types, code)) in theorems {
+        if !targets.contains(&target.as_str()) {
+            targets.push(target.as_str());
+        }
+        interfaces.push(types);
+        codegen_interfaces.push(code);
+    }
+    let has_one_target = targets.len() <= 1;
+    if !has_one_target {
+        notes.push("the theorems of this verdict name more than one target");
+    }
+    let do_agree = agree(&interfaces) && agree(&codegen_interfaces);
+    if !do_agree {
+        notes.push("two theorems of this verdict read different interfaces of one crate");
+    }
+
+    let mut out = Object::line("verdict")
+        .text("crate", arguments.crate_name)
+        .text("written_for", name_of(arguments.is_windows))
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        .json("compiler", &quoted(header::source_hash()))
+        .number("theorems", theorems.len())
+        .flag("one_target", has_one_target)
+        .flag("dependents_agree", do_agree)
+        .end();
+    out.push('\n');
+    for it in theorems {
+        out.push_str(&text_of(it));
+        out.push('\n');
+    }
+    (out, notes)
+}
+
+/// Whether all that read an interface of one crate read the same. It doesn't say that the crate's own theorem is about
+/// what that interface was made from.
+#[never_panics]
+fn agree(all: &[&Checksums]) -> bool {
+    let mut first: BTreeMap<&str, u64> = BTreeMap::new();
+    for sums in all {
+        for (krate, sum) in sums.as_slice() {
+            match first.insert(krate.as_str(), *sum) {
+                Some(earlier) if earlier != *sum => return false,
+                _ => {}
+            }
+        }
+    }
+    true
 }

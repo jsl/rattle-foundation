@@ -9,7 +9,7 @@ Every line has `reason` and `version`. `version` is `1`. A reader skips a `reaso
 | `reason` | One line for |
 |---|---|
 | `crate` | each crate, before its other lines |
-| `selection` | each crate, after its first line: its target, conditions, files, options and interfaces. See below |
+| `selection` | each crate, after its first line: what a proof step with the same options would name as read. See below |
 | `looked-at` | each crate: what the compiler looked at and `selection` leaves out |
 | `type` | each struct and enum that a signature names, or that a field of such a type names |
 | `function` | each function |
@@ -42,16 +42,27 @@ What a reader of `cfg` has to know:
 
 ## `selection` and `looked-at`
 
-No proof covers these lines. They name things and don't identify a program: two equal lines can be of two programs.
+`rattle theorem` writes the same line as `selection` into its theorem, beside what AnTT checks, and `typing` passes it on. `rattle verdict` writes `OUTPUT.selections`: a line of its own with `reason` `verdict`, then the line of each theorem as it is, in the order of its inputs. No proof covers these lines. They name things and don't identify a program: two equal lines can be of two programs.
 
 | Key of `selection` | Holds |
 |---|---|
 | `crate`, `target`, `tests`, `cfg`, `files` | As on the line `crate` |
 | `left_out` | Those of `files` that leave themselves out with a false `#![cfg(..)]` |
-| `options` | `edition`, as the year in effect; `env`, only the names, not the values; `max_type_depth`; `max_implied_bounds`; `checks`; `lossy_casts`; and `library`, whether the crate is one of `--library-crates` |
+| `options` | `edition`, as the year in effect; `env`, only the names, not the values; `max_type_depth`, which can differ from one crate to the next, since a theorem holds for every larger one too; `max_implied_bounds`; `checks`; `lossy_casts`; and `library`, whether the crate is one of `--library-crates` |
 | `interfaces`, `codegen_interfaces` | For each that was given, in order, the `crate` that it is of and the `checksum` that it ends with, which finds damage and is no digest |
 
-It lacks what is in the files, the values of `--env`, the files of `specs/` and `proofs/`, the parts of a crate that `--only` or `--unproved-module` leave unproved, and the files that are in `included_files`. An edit that changes no result can change the last, as can a comment that names an `include_str!`, so they are on the other lines: `looked-at` has `other_files`, those that were loaded and are no part of the crate, such as that of a `mod name;` in a macro that nobody calls, and `absent`, the paths that had no file. A file that was read and could not be used is on no line.
+It lacks what is in the files, the values of `--env`, the files of `specs/` and `proofs/`, the parts of a crate that `--only` or `--unproved-module` leave unproved, the axioms of the logic that `--axiom` accepts, `--processor`, the limits on work other than the two in `options` (`--search-depth`, `--max-macro-depth` and the like), and the files that are in `included_files`. An edit that changes no result can change the last, as can a comment that names an `include_str!`, so they are on the other lines: `looked-at` has `other_files`, those that were loaded and are no part of the crate, such as that of a `mod name;` in a macro that nobody calls, and `absent`, the paths that had no file. A file that was read and could not be used is on no line.
+
+| Key of `verdict` | Holds |
+|---|---|
+| `crate`, `written_for`, `max_type_depth`, `compiler` | The program, the target that the verdict writes for, its limit, and the hash of the compiler's sources |
+| `theorems` | How many lines follow |
+| `one_target` | Whether the theorems name one target |
+| `dependents_agree` | Whether the theorems that read an interface of one crate read the same one. It doesn't say that this interface is of the source that the crate's own theorem is about |
+
+A verdict passes or fails whatever these lines say. It does fail if it can't write `OUTPUT.selections`, as it does for the list of its axioms when it has any, so that this compiler leaves no executable without the file.
+
+Every step, whichever it is, first removes `OUTPUT.selections` beside the output that it is about to write, as it removes `OUTPUT.axioms`. So no list of an earlier verdict stays beside a newer file of this compiler. A compiler from before these lines doesn't know the file and leaves an old one where it is: `compiler` in the line `verdict` says which compiler wrote the list.
 
 ## `function`
 

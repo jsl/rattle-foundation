@@ -33,6 +33,11 @@ impl Kind {
     }
 }
 
+/// Of the compiler that runs, as each file that it writes has it.
+pub fn source_hash() -> &'static str {
+    std::str::from_utf8(SOURCE_HASH).unwrap_or("")
+}
+
 pub fn new(kind: Kind, versions: Versions) -> Vec<u8> {
     let header = Header {
         compiler: SOURCE_HASH,

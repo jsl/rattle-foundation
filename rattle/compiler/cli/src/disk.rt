@@ -369,16 +369,28 @@ pub fn absolute(path: &str) -> Result<String, String> {
     Ok(whole.to_string_lossy().into_owned())
 }
 
-/// Also removes the list of axioms that a verdict left beside it.
+/// Also removes the lists that a verdict left beside it.
 #[unconfined]
 pub fn remove_old_output(path: &str) -> Result<(), String> {
     remove_old(path)?;
-    remove_old(&axioms_beside(path))
+    remove_old_lists(path)
+}
+
+/// The lists of an executable's axioms and of its theorems' selections.
+#[unconfined]
+pub fn remove_old_lists(executable: &str) -> Result<(), String> {
+    remove_old(&axioms_beside(executable))?;
+    remove_old(&selections_beside(executable))
 }
 
 /// The file that lists an executable's axioms.
 pub fn axioms_beside(executable: &str) -> String {
     format!("{executable}.axioms")
+}
+
+/// The file that says which selection each theorem of an executable names.
+pub fn selections_beside(executable: &str) -> String {
+    format!("{executable}.selections")
 }
 
 #[unconfined]

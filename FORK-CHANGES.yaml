@@ -1619,10 +1619,14 @@ files:
   - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The `contract-list` step reads what a `$name` stands for in a contract that a macro wrote, so the program depends on `expansion` (#198)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `contract_list::run` and `contract_list::resolved` may do (#198)"}
   - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198); `Session::configuration`, for the same step to list the conditions of `cfg` that hold (#720)"}
-  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say that the conditions of `cfg` in the contract list are those of its own run, and that no verdict records them (#720)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say that the conditions of `cfg` in the contract list are those of its own run, and that no executable records them, and what `OUTPUT.selections` says beside a verdict (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A theorem names the selection that it read, and a verdict writes those of its theorems beside its file (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "An `--untracked` step has the interfaces' own checksums too, and none of whole files (#720)"}
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The module `selection` (#720)"}
-  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "`steps::sum_of` has a new name (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `proofs::list_selections` may do (#720)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `disk::remove_old_lists` may do; `steps::sum_of` has a new name (#720)"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`selections_beside`, and its removal with the list of axioms (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler (#720)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
   - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "`Module::is_left_out` is public, for the selection to say it (#720)"}
   - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`missing`: the paths that had no file (#720)"}
