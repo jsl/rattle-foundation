@@ -163,7 +163,6 @@ allowances = [
   ("proofs::note_processor", calls_named [ "write" ]),
   ("proofs::note_space", calls_named [ "write" ]),
   ("proofs::open_for_proofs", unrestricted),
-  ("proofs::read", calls_named [ "close", "fstat", "openat", "read" ]),
   ("proofs::read_before",
       calls_named [ "close", "fstat", "getcwd", "newfstatat", "openat", "pread64", "read",
         "statx" ]),

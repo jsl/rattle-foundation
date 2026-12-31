@@ -55,21 +55,31 @@ pub type MadeWith = (bool, IdVec<(), Name>);
 /// default. After the versions it has what it was made with. The checksum at the end of the file covers neither. No step
 /// refuses a file for what it was made with, and [`check_for_proof`] does for the target.
 pub fn of_interface(kind: Kind, target: &str, made_with: &MadeWith, versions: Versions) -> Vec<u8> {
-    let is_default = TARGETS.first().is_some_and(|it| it.0 == target);
-    let mut file = if is_default {
-        new(kind, versions)
-    } else {
-        with_word(&format!("{} for {target}", kind.name()), versions)
-    };
+    let mut file = for_target(kind, target, versions);
     // Its length comes first, as before the versions.
     file_header::push_versions(&mut file, &encoding::to_bytes(made_with));
     file
 }
 
-/// The target that an interface's first line names, or the default, or `None` for another kind of file.
+/// For a crate's contracts and the files beside them, whose first line names the target as an interface's does. A
+/// theorem's doesn't, since its `selection` has the name.
+pub fn of_contracts(target: &str) -> Vec<u8> {
+    for_target(Kind::Proof, target, Versions::none())
+}
+
+fn for_target(kind: Kind, target: &str, versions: Versions) -> Vec<u8> {
+    let is_default = TARGETS.first().is_some_and(|it| it.0 == target);
+    if is_default {
+        return new(kind, versions);
+    }
+    with_word(&format!("{} for {target}", kind.name()), versions)
+}
+
+/// The target that the first line of an interface or of contracts names, or the default, or `None` for another kind of
+/// file.
 pub fn made_for(kind: Kind, word: &[u8]) -> Option<&'static str> {
     let rest = word.strip_prefix(kind.name().as_bytes())?;
-    if !matches!(kind, Kind::Interface | Kind::CodegenInterface) {
+    if !matches!(kind, Kind::Interface | Kind::CodegenInterface | Kind::Proof) {
         return None;
     }
     if rest.is_empty() {
