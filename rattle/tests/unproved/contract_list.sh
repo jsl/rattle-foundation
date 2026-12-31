@@ -96,5 +96,41 @@ diff <(grep '"reason":"function"' tests.jsonl | grep -v '"test_only":true') <(gr
 [[ $(grep '"test_only":true' tests.jsonl | grep -o '"path":"[^"]*"' | tr '\n' ' ') == \
     '"path":"one_of_each::tests::helper" "path":"one_of_each::tests::midpoint_of_equal" ' ]]
 
+# The conditions that the list says hold are those of `--print cfg` for the same options, whatever the target. Each
+# does hold in a `.rs` file.
+has_conditions() {
+    local conditions
+    contracts whole conditions.jsonl "$@"
+    conditions=$("$rattle" --print cfg --crate-name one_of_each "$@" | sed 's/[\\"]/\\&/g; s/.*/"&"/' | paste -sd,)
+    head -n 1 conditions.jsonl | grep -qF ",\"cfg\":[$conditions],\"marks\":" ||
+        fail "\`cfg\` isn't what \`--print cfg\` lists for: $*"
+}
+for target in $("$rattle" --print target-list); do
+    has_conditions --target "$target"
+    head -n 1 conditions.jsonl | grep -qF "\"target\":\"$target\"" || fail "the list doesn't name $target"
+    has_conditions --target "$target" --tests
+    head -n 1 conditions.jsonl | grep -qF ',"test",' || fail "\`cfg\` of a list with tests lacks \`test\`"
+    has_conditions --target "$target" --no-debug-assertions one_of_each
+    ! head -n 1 conditions.jsonl | grep -qF '"debug_assertions"' || fail "\`cfg\` has a condition that is off"
+    has_conditions --target "$target" --feature one_of_each/fast --feature one_of_each/'a="b\c"'
+
+    copy "for-$target"
+    count=0
+    while read -r condition; do
+        count=$((count + 1))
+        printf '#[cfg(%s)]\nfn on_%d() {}\n#[cfg(not(%s))]\nfn off_%d() {}\n' \
+            "$condition" $count "$condition" $count >> "for-$target/src/dialect.rs"
+    done < <("$rattle" --print cfg --target "$target")
+    contracts "for-$target" each.jsonl --target "$target"
+    [[ $count -gt 0 && $(grep -c '"name":"on_[0-9]*"' each.jsonl) == "$count" ]] ||
+        fail "a condition of \`cfg\` doesn't hold for $target"
+    ! grep -q '"name":"off_[0-9]*"' each.jsonl || fail "the opposite of a condition of \`cfg\` holds for $target"
+done
+
+# A target that there isn't gives an error, and leaves no list.
+! contracts whole unknown.jsonl --target plan9 2> errors || fail "an unknown target should be refused"
+grep -q 'unknown target `plan9`' errors
+[[ ! -e unknown.jsonl ]] || fail "a refused target left a list"
+
 contracts whole windows.jsonl --target x86_64-windows
 head -n 1 windows.jsonl | grep -q '"target":"x86_64-windows"'

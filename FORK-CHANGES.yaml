@@ -1662,7 +1662,7 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `contract-list` step (#198); tell the user which limits to check if the compiler cannot start its first thread (#517)"}
   - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The `contract-list` step reads what a `$name` stands for in a contract that a macro wrote, so the program depends on `expansion` (#198)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `contract_list::run` and `contract_list::resolved` may do (#198)"}
-  - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198)"}
+  - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198); `Session::configuration`, for the same step to list the conditions of `cfg` that hold (#720)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `contract_list_test` (#198)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Link the page of `cargo rattle contracts` (#198)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say that cargo rattle prove puts the numbers of a refused goal in the user's names, and that --run-values runs the function on them; `repr(packed)` is no longer listed as missing (#229)"}

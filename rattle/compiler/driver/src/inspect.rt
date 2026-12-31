@@ -13,6 +13,7 @@ use crate::{Session, macros, passes};
 use base::ItemId;
 use codegen::Unit;
 use elaborate::Elaborated;
+use expansion::Configuration;
 use mir::PackedDeclaration;
 use resolve::{Definitions, Expansion};
 use std::sync::Arc;
@@ -28,6 +29,11 @@ impl Session {
 
     pub fn definitions(&self) -> &Definitions {
         &self.passes.scope.definitions
+    }
+
+    /// What [`Session::load`] reads the sources with, and `cfg` asks.
+    pub fn configuration(&self) -> &Configuration {
+        &self.configuration
     }
 
     pub fn codegen_interfaces(&self) -> Vec<Arc<Unit>> {
