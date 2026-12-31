@@ -9,7 +9,7 @@ lake build
 printf '\377\377' > pair.bin
 printf '510\n' > expected
 python3 darwin/probes/file_report.py good.bin pair.bin expected
-python3 darwin/probes/test_file_report.py good.bin mutant.bin
+python3 darwin/probes/file_report_controls.py good.bin mutant.bin
 ```
 
 The first command after setup checks one case. The second checks both
@@ -65,5 +65,5 @@ There is no proof of source correspondence, acceptance on other inputs,
 native execution, termination or delivery of the output by the OS.
 
 For ff ff the XOR program fails the sum check. For 01 02 it also produces
-3 and LF. Agreement there is evidence about one input only. The command
-does not change the compiler's verdict.
+3 and LF. Agreement there is evidence about one input only. This probe makes
+no claim about the compiler verdict.
