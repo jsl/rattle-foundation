@@ -10593,6 +10593,11 @@ def _record_folder(project, make=False, leaf="proved"):
     return (None, why) if why else (folder, None)
 
 
+def _record_text(key, record):
+    """The text of a kept record of the project path KEY."""
+    return json.dumps({"project": key, "sha256": _seal_of(key, record), "record": record}, indent=1, sort_keys=True)
+
+
 def _keep_record(project, record):
     """Keeps RECORD in the user's folder, sealed with the project's path. None, or why it could not be."""
     folder, why = _record_folder(project, make=True)
@@ -10606,8 +10611,7 @@ def _keep_record(project, record):
             tmp.unlink()
         if is_link(file):
             file.unlink()  # a link of the user's own folder is replaced, never written through
-        text = json.dumps({"project": key, "sha256": _seal_of(key, record), "record": record},
-                          indent=1, sort_keys=True)
+        text = _record_text(key, record)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
@@ -10774,6 +10778,70 @@ def _load_record(project, target):
     if data.get("target", "x86_64-linux") != PROOF_TARGET:
         return None, "the last proof does not name the expected target " + PROOF_TARGET
     return data, None
+
+
+# What `prove` keeps of the first line of each `contract-list` run, the line of the crate: the
+# record's optional key `listings`, {"format": 1, "crates": {CRATE: {"without_tests": ENTRY, "with_tests": ENTRY}}}.
+# An ENTRY has a `state` and
+#   listed     target, tests, cfg (null: the line has no such key), files (path and module) and included_files, as the
+#              compiler wrote them
+#   failed     why: there was no whole list
+#   unusable   why: the list was whole, and its line of the crate can't be kept
+#   absent     why: no listing ran
+# The entries are closed: LISTINGS_FORMAT changes with any key or word. They decide no verdict, and nothing here looks
+# inside `target` or `cfg`: a target is a name to compare and to print.
+LISTINGS_FORMAT = 1
+_LISTING_BYTES = 1 << 20  # the most that one entry may take, as JSON without spaces
+_LISTINGS_BYTES = 8 << 20  # and all of them
+
+
+def _unusable(why):
+    return {"state": "unusable", "why": why}
+
+
+def _compact_size(value):
+    return len(json.dumps(value, separators=(",", ":")))
+
+
+def _listed_problem(entry, tests, target):
+    """Why the `listed` ENTRY can't be used for the setting TESTS and the target TARGET, or None."""
+    def texts(value):
+        return type(value) is list and all(type(x) is str for x in value)
+
+    if set(entry) != {"state", "target", "tests", "cfg", "files", "included_files"}:
+        return "shape"
+    files = entry["files"]
+    if not (type(entry["target"]) is str and type(entry["tests"]) is bool
+            and (entry["cfg"] is None or texts(entry["cfg"])) and texts(entry["included_files"])
+            and type(files) is list and files and all(
+                type(f) is dict and set(f) == {"path", "module"} and type(f["path"]) is str
+                and (f["module"] is None or type(f["module"]) is str) for f in files)):
+        return "shape"
+    if entry["target"] != target:
+        return "other-target"
+    return None if entry["tests"] is tests else "other-tests"
+
+
+def _selection_entry(lines, name, tests, target):
+    """The entry of one whole list: LINES is what `contract-list` wrote for the crate NAME, with its tests or not."""
+    found = [line for line in lines if line.get("reason") == "crate"]
+    if len(found) != 1:
+        return _unusable("crate-line")
+    line = found[0]
+    if line.get("crate") != name:
+        return _unusable("other-crate")
+    entry = {key: line[key] for key in ("target", "tests", "files", "included_files") if key in line}
+    if type(entry.get("files")) is list:  # of each file only these two: a key that is added there is not kept
+        entry["files"] = [{k: f[k] for k in ("path", "module") if k in f} if type(f) is dict else f
+                          for f in entry["files"]]
+    # A compiler from before the key wrote no `cfg`. The entry says so, so that a key that is lost later reads as lost.
+    entry.update(state="listed", cfg=line.get("cfg"))
+    if "cfg" in line and line["cfg"] is None:
+        return _unusable("shape")
+    why = _listed_problem(entry, tests, target)
+    if why is None and _compact_size(entry) > _LISTING_BYTES:
+        why = "too-large"
+    return _unusable(why) if why else entry
 
 
 def _differs(recorded, now):
@@ -12654,6 +12722,7 @@ class Prove:
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.compiler_foreign = []  # those that the compiler names, in the sources that this run proves
         self.listed = {}  # {crate: the lines of `contract-list` for it} (see `checked_functions`)
+        self.listings = {}  # {crate: what the record keeps of each of its lists} (see `_selection_entry`)
         self.checked_list = ([], True)  # what the last line of `--message-format json` says was checked
         self.foreign_unlisted = []  # the crates that it could not list them for
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
@@ -13460,8 +13529,10 @@ class Prove:
         crate = item["crate"]
         name, library = crate.name, item["library"]
         found, self.kept.foreign[name], listed = [], None, []
+        entries = self.listings[name] = {}
         # without the tests and, where they are proved, with them: a `cfg` can leave a function out of either
         for tests in [[]] if self.leaves_tests(crate) else [[], ["--tests"]]:
+            slot, status = "with_tests" if tests else "without_tests", None
             out = item["pc"].folder / (name + ".foreign.jsonl")
             argv = (["contract-list", "--crate-name", name] + tests
                     + (["--library-crates", ",".join(library)] if library else []) + words + ["--output", out, root])
@@ -13479,12 +13550,17 @@ class Prove:
                 found.append(more)
                 # with `--tests`, the list repeats every function: take from it only what the other lacks
                 listed += [line for line in lines if not tests or line.get("test_only")]
-            except (OSError, ValueError, KeyError, StepTimedOut, SystemExit):
+            except (OSError, ValueError, KeyError, StepTimedOut, SystemExit) as e:
                 self.foreign_unlisted.append(name)
+                entries[slot] = {"state": "failed", "why": "timed-out" if isinstance(e, StepTimedOut)
+                                 else "refused" if status else "no-whole-list"}
+                if not tests and not self.leaves_tests(crate):
+                    entries["with_tests"] = {"state": "absent", "why": "not-run"}
                 return
             finally:  # read, and no part of the proof
                 with contextlib.suppress(OSError):
                     out.unlink()
+            entries[slot] = _selection_entry(lines, name, bool(tests), PROOF_TARGET)
         plain, in_tests = found[0], found[1] if len(found) > 1 else []
         known = set(plain)
         self.kept.foreign[name] = [plain, [path for path in in_tests if path not in known]]
@@ -13839,6 +13915,7 @@ class Prove:
             record["reused"] = self.cache.reused  # steps that took what an earlier run kept (see `status`)
         if self.kept.taken:
             record["taken"] = sorted(self.kept.taken)  # the crates whose steps did not run (`--proved`)
+        record = self.with_listings(record)
         self.check_lock()  # the last look: all that the record says was read before it
         tmp = self.out / (RECORD_FILE + ".tmp")
         tmp.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
@@ -13847,6 +13924,22 @@ class Prove:
         if why:
             say("Note", ("`cargo rattle status` has no place to remember this proof: " + why) if why == NO_HOME
                 else "`cargo rattle status` will not count this proof: %s" % why, self.quiet)
+
+    def with_listings(self, record):
+        """RECORD with what the compiler listed of each crate, or RECORD as it is where that takes too much room: it
+        must not cost a verdict, and `status` reads no record above a size."""
+        crates = dict(self.listings)
+        for name in self.kept.taken:
+            slots = ("without_tests",) if self.leaves_tests(self.items[name]["crate"]) else ("without_tests", "with_tests")
+            crates[name] = {slot: {"state": "absent", "why": "taken"} for slot in slots}
+        listings = {"format": LISTINGS_FORMAT, "crates": crates}
+        more = dict(record, listings=listings)
+        if _compact_size(listings) <= _LISTINGS_BYTES \
+                and len(_record_text(_project_key(self.project.folder), more)) <= _PROVE_KIT_TEXT:
+            return more
+        say("Note", "`cargo rattle status` will not show what the compiler listed of the crates: it is too large to keep",
+            self.quiet)
+        return record
 
     def finish(self, order, results):
         what = "rechecked from its texts" if self.recheck_dir else "taken from the proof kit, which was checked when it was made"
