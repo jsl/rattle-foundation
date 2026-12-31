@@ -1,11 +1,13 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for what the record of a proof keeps of the selection: the target, the conditions of `cfg` and the files that the
-compiler listed of each crate (`contract-list`, which `prove` runs).
+"""Tests for the selection in `cargo rattle status`: the target, the conditions of `cfg` and the files that the compiler
+listed of each crate (`contract-list`, which `prove` runs), as the record keeps them and as `status` shows them.
 
-The record is written by `prove` itself, with a stand-in compiler. What it lists for the program below is what real
-compilers write for it (see `crate_line`).
+The record is written by `prove` itself, with a stand-in compiler, and edited by hand where a test is about a record that
+no run leaves. What the stand-in lists for the program below is what real compilers write for it (see `crate_line`). A last
+layer runs the real compiler, and only when $RATTLE_COMPILER names a package that has a `prove/` folder. `Controls` plants
+faults in the checks and shows that a test above it would then fail.
 
 Run: python3 -m unittest test_status_selection -v
 """
@@ -13,14 +15,15 @@ Run: python3 -m unittest test_status_selection -v
 import json
 import os
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from test_build import write
-from test_cargo_rattle import cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
 import test_status
-from test_prove import ProveBase
+from test_prove import REAL, TACTIC, ProveBase
 from test_prove_kept import KeptBase
 from test_status import Writer, write_package
 
@@ -30,6 +33,8 @@ CFG = ["debug_assertions", 'panic="abort"', 'target_abi=""', 'target_arch="x86_6
        'target_env=""', 'target_family="unix"', 'target_has_atomic="16"', 'target_has_atomic="32"',
        'target_has_atomic="64"', 'target_has_atomic="8"', 'target_has_atomic="ptr"', 'target_os="linux"',
        'target_pointer_width="64"', 'target_vendor="unknown"', "unix"]
+LISTED = "as the compiler listed it in the proof run that the verdict is from"
+EARLIER = "as the compiler listed it in the last proof run (this crate is under no verdict that counts now)"
 FAILED = {"state": "failed", "why": "refused"}
 TAKEN, NOT_RUN = {"state": "absent", "why": "taken"}, {"state": "absent", "why": "not-run"}
 SLOTS = ("without_tests", "with_tests")
@@ -107,6 +112,23 @@ class SelectionBase(ProveBase):
     def kept(self, crate="app"):
         return self.stored_record()["listings"]["crates"][crate]
 
+    def selection(self, crate="app", *argv):
+        report = json.loads(self.status("--json", *argv))
+        return next(c["selection"] for c in report["crates"] if c["name"] == crate)
+
+    def states(self, *argv):
+        return {slot: e["state"] for slot, e in self.selection(*argv)["entries"].items()}
+
+    def lines(self, *argv):
+        """The lines of `status` about selections, without the sentence at its end."""
+        return [line for line in self.status(*argv).splitlines() if line.startswith("  selection ")]
+
+    def put_entries(self, slots, crate="app", **record):
+        """Keeps the record of the last proof with SLOTS in the place of the entries of CRATE."""
+        found = dict(self.stored_record(), **record)
+        found["listings"]["crates"][crate] = slots
+        self.keep(found)
+
 
 class WhatIsKept(SelectionBase):
     def test_five_keys_of_the_line_are_kept_for_each_test_setting_and_both_copies_agree(self):
@@ -135,8 +157,9 @@ class WhatIsKept(SelectionBase):
             "app": {"path": ".", "deps": ["std", "dep"]}}, "packages": {"dep": {"version": "0.1.0", "path": "../dep"}}}))
         self.verdict()
         self.assertEqual(list(self.kept("dep")), ["without_tests"])
+        self.assertEqual(self.states("dep", "--all"), {"without_tests": "listed"})
         self.assertEqual(self.prove(self.dir, "-p", "dep")[0], 0)
-        self.assertEqual(sorted(self.kept("dep")), sorted(SLOTS))
+        self.assertEqual(self.states("dep", "--all"), {"without_tests": "listed", "with_tests": "listed"})
 
     def test_a_list_that_is_not_whole_is_kept_as_failed_and_the_second_does_not_run_after_the_first(self):
         for how, why in (("refused", "refused"), ("nothing", "no-whole-list"), ("cut", "no-whole-list"),
@@ -151,6 +174,7 @@ class WhatIsKept(SelectionBase):
                 self.exec.ends = {True: how}
                 self.verdict()
                 self.assertEqual(self.kept(), {"without_tests": entry(), "with_tests": failed})
+                self.assertEqual(self.states(), {"without_tests": "listed", "with_tests": "failed"})
 
     def test_a_whole_list_whose_line_cannot_be_kept_is_unusable_and_the_second_still_runs(self):
         good = crate_line()
@@ -170,13 +194,14 @@ class WhatIsKept(SelectionBase):
                 self.exec.crate_lines = lambda crate, tests: [crate_line(tests=True)] if tests else lines
                 self.verdict()
                 self.assertEqual(self.kept(), {"without_tests": unusable(why), "with_tests": entry(tests=True)})
+                self.assertEqual(self.states(), {"without_tests": "unusable", "with_tests": "listed"})
                 self.assertEqual(len(self.exec.lists), 2)
 
     def test_a_refused_proof_leaves_no_record_and_no_selection(self):
         self.verdict()
         self.exec.fail_on = "verdict"
         self.assertNotEqual(self.prove(self.dir)[0], 0)
-        self.assertFalse(self.stored().exists())
+        self.assertEqual(self.selection()["not_listed"], "no-record")
 
     def test_the_words_of_the_listing_are_these(self):
         """The line is compared with the record's target and with the test setting. A new word here, such as a target,
@@ -250,7 +275,315 @@ class Size(SelectionBase):
                 self.assertEqual(code, 0, err)
                 self.assertEqual(err.count("will not show what the compiler listed"), 0 if fits else 1)
                 self.assertEqual(self.stored().read_bytes() == today, not fits)
-                self.assertEqual(self.report()["crates"][0]["state"], "proved")
+                report = self.report()
+                self.assertEqual(report["crates"][0]["state"], "proved")
+                self.assertEqual(report["crates"][0]["selection"]["not_listed"], None if fits else "no-listings")
+
+
+class OneAnswer(SelectionBase):
+    """An entry is `listed` only where `status` itself gave the crate the state `proved`."""
+
+    def test_an_edit_makes_it_an_earlier_selection_and_the_old_bytes_make_it_count_again(self):
+        self.verdict()
+        self.assertEqual(self.selection(), {"not_listed": None, "entries": {
+            "without_tests": entry(), "with_tests": entry(tests=True)}})
+        self.edit("src/low.rt", "pub fn h() {}\n")
+        self.assertEqual(self.selection()["entries"]["without_tests"], dict(entry(), state="earlier"))
+        self.assertTrue(all(EARLIER in line for line in self.lines()))
+        self.edit("src/low.rt", SOURCES["src/low.rt"])
+        self.assertEqual(self.states(), dict.fromkeys(SLOTS, "listed"))
+        self.assertTrue(all(LISTED in line for line in self.lines()))
+
+    def test_a_library_alone_is_earlier_and_one_under_a_verdict_is_listed(self):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std", "base"]}, "base": {"path": "b", "deps": ["std"]},
+                                 "lone": {"path": "l", "deps": ["std"]}},
+                      {"b/src/lib.rt": "pub fn f() {}\n", "l/src/lib.rt": "pub fn f() {}\n"})
+        self.verdict()
+        self.assertEqual([self.states(c)["without_tests"] for c in ("app", "base", "lone")],
+                         ["listed", "listed", "earlier"])
+
+    def test_a_package_that_is_only_a_library_shows_it_and_says_nothing_new_of_the_record(self):
+        (self.dir / "src/main.rt").rename(self.dir / "src/lib.rt")
+        self.verdict()
+        self.keep(dict(self.stored_record(), reused=3))
+        self.assertEqual(self.states(), dict.fromkeys(SLOTS, "earlier"))
+        self.assertNotIn("reused_steps", self.report())  # as before the selections: no program was checked by the record
+
+    def test_a_setting_that_prove_refuses_makes_it_earlier(self):
+        self.verdict()
+        manifest = json.loads((self.dir / "Rattle.json").read_text(encoding="utf-8"))
+        manifest["crates"]["app"]["proved"] = False
+        write(self.dir / "Rattle.json", json.dumps(manifest))
+        self.assertEqual(self.states(), dict.fromkeys(SLOTS, "earlier"))
+
+    def test_on_windows_a_selection_is_earlier_and_no_line_sends_the_reader_to_prove(self):
+        home = mock.patch.dict(os.environ, {"CARGO_RATTLE_HOME": str(self.work / "home")})  # one place on both systems
+        home.start()
+        self.addCleanup(home.stop)
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
+            self.assertEqual(self.lines(), [
+                "  selection not listed: proofs need Linux (nothing models Windows)"])
+            self.assertEqual(self.selection(), {
+                "not_listed": "no-proofs-here", "reason": "proofs need Linux (nothing models Windows)", "entries": {}})
+        self.verdict()
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
+            self.assertEqual(self.states(), dict.fromkeys(SLOTS, "earlier"))
+            self.assertNotIn("cargo rattle prove", self.status())
+
+    def test_what_is_not_a_list_reads_the_same_with_and_without_a_verdict(self):
+        self.verdict()
+        for slots in ({"without_tests": FAILED, "with_tests": NOT_RUN}, dict.fromkeys(SLOTS, unusable("shape"))):
+            self.put_entries(slots)
+            before = self.lines()
+            self.edit("src/low.rt", "pub fn h() {}\n")
+            self.assertEqual(self.lines(), before)
+            self.edit("src/low.rt", SOURCES["src/low.rt"])
+
+    def test_nothing_else_in_the_report_depends_on_the_listings(self):
+        self.verdict()
+        with_it = self.report()
+        self.keep(without(self.stored_record(), "listings"))
+        without_it = self.report()
+        for report in (with_it, without_it):
+            for crate in report["crates"]:
+                del crate["selection"]
+            self.assertEqual(report.pop("selection_says"), cargo_rattle._SELECTION_SAYS)
+        self.assertEqual(with_it, without_it)
+
+    def test_the_lines_under_a_build_do_not_change(self):
+        self.verdict()
+        lines = cargo_rattle.status_lines(self.report())
+        self.assertEqual(len(lines), 3)
+        self.assertNotIn("selection", "\n".join(lines))
+
+
+class NoEntry(SelectionBase):
+    def test_each_reason_for_no_record_is_said_and_no_entry_is_shown(self):
+        self.verdict()
+        record = self.stored_record()
+
+        def damage():
+            self.stored().write_text("{}", encoding="utf-8")
+        for label, change, reason in (
+                ("removed", lambda: self.stored().unlink(), "not proved here: run `cargo rattle prove`"),
+                ("damaged", damage, "is damaged, cut short or not this project's"),
+                ("another target", lambda: self.keep(dict(record, target="x86_64-windows")),
+                 "the last proof does not name the expected target x86_64-linux"),
+                ("open to others", lambda: os.chmod(self.stored(), 0o666), "can be written by others")):
+            with self.subTest(label):
+                self.keep(record)
+                change()
+                found = self.selection()
+                self.assertEqual((found["not_listed"], found["entries"]), ("no-record", {}))
+                self.assertIn(reason, found["reason"])
+                self.assertEqual(self.lines(), [
+                    "  selection not listed: no record of a proof run can be used (%s)" % found["reason"]])
+
+    def test_a_record_without_listings_or_without_the_crate_or_with_listings_of_another_form(self):
+        self.verdict()
+        record = self.stored_record()
+        crates = record["listings"]["crates"]
+        for listings, word, line in (
+                (None, "unreadable-listings", "the record's listings cannot be read"),
+                ([], "unreadable-listings", "the record's listings cannot be read"),
+                ({"crates": crates}, "unreadable-listings", "the record's listings cannot be read"),
+                ({"format": 2, "crates": crates}, "unreadable-listings", "the record's listings cannot be read"),
+                ({"format": True, "crates": crates}, "unreadable-listings", "the record's listings cannot be read"),
+                ({"format": 1, "crates": []}, "unreadable-listings", "the record's listings cannot be read"),
+                ({"format": 1, "crates": {}}, "no-entry", "the last proof run kept no listing of this crate")):
+            with self.subTest(listings=str(listings)[:40]):
+                self.keep(dict(record, listings=listings))
+                self.assertEqual(self.selection(), {"not_listed": word, "entries": {}})
+                self.assertEqual(self.lines(), ["  selection not listed: " + line])
+        self.keep(without(record, "listings"))  # as an older `cargo rattle` leaves it
+        self.assertEqual(self.selection(), {"not_listed": "no-listings", "entries": {}})
+        self.assertEqual(self.lines(), [
+            "  selection not listed: the record of the last proof run holds no listings"])
+        self.assertEqual(self.report()["crates"][0]["state"], "proved")
+
+
+class Pairs(SelectionBase):
+    """What a run can leave of one crate, and nothing else."""
+
+    def setUp(self):
+        super().setUp()
+        self.verdict()
+
+    def test_each_pair_of_entries_is_one_that_a_run_leaves_or_a_contradiction(self):
+        plain, tests = [entry(), entry(cfg=False), unusable("shape"), FAILED, NOT_RUN, TAKEN, None], [
+            entry(tests=True), entry(tests=True, cfg=False), unusable("shape"), FAILED, NOT_RUN, TAKEN, None]
+        fine = {(0, 0), (0, 2), (0, 3), (0, 6), (1, 1), (1, 2), (1, 3), (1, 6), (2, 0), (2, 1), (2, 2), (2, 3), (2, 6),
+                (3, 4), (3, 6)}
+        fine_taken = {(5, 5), (5, 6)}
+        for taken, right in ((["other"], fine), (["app"], fine_taken)):
+            for i, first in enumerate(plain):
+                for j, second in enumerate(tests):
+                    slots = {slot: e for slot, e in zip(SLOTS, (first, second)) if e is not None}
+                    with self.subTest(slots=slots, taken=taken):
+                        found = cargo_rattle._selection_of(dict(self.stored_record(), taken=taken, listings={
+                            "format": 1, "crates": {"app": slots}}), None, "app", True, None)["entries"]
+                        self.assertEqual(found, slots if (i, j) in right else {
+                            slot: unusable("contradiction") for slot in SLOTS if slot in slots or slot == SLOTS[0]})
+
+    def test_a_contradiction_is_said_for_each_entry_and_reaches_no_record(self):
+        self.put_entries({"without_tests": entry(), "with_tests": NOT_RUN})
+        self.assertEqual(self.lines(), [
+            "  selection %s its tests not listed: what the last proof run kept of the compiler's line cannot be used (the "
+            "entries contradict each other)" % word for word in ("without", "with")])
+        self.put_entries({"without_tests": unusable("contradiction")})  # a word that no record holds
+        self.assertEqual(self.selection()["entries"], {"without_tests": unusable("shape")})
+
+    def test_a_slot_of_another_name_makes_the_crate_a_contradiction(self):
+        self.put_entries({"without_tests": entry(), "with_tests": entry(tests=True), "erased": entry()})
+        self.assertEqual(self.selection()["entries"], dict.fromkeys(SLOTS, unusable("contradiction")))
+
+    def test_a_crate_that_is_no_map_has_the_wrong_shape(self):
+        for value in (None, [], "x", 1):
+            self.put_entries(value)
+            self.assertEqual(self.selection()["entries"], {"without_tests": unusable("shape")})
+
+
+class Closed(SelectionBase):
+    def test_an_entry_that_is_not_as_prove_writes_it_is_unusable(self):
+        good, file = entry(), {"path": "a", "module": "app"}
+        shape = [None, "listed", [], {}, {"state": "listed"}, dict(good, state="proved"), dict(good, state=None),
+                 dict(good, state=["listed"]), dict(good, state="earlier"), dict(good, added=1), dict(good, why="refused"),
+                 dict(good, target=None), dict(good, tests=None), dict(good, tests=0), dict(good, cfg="unix"),
+                 dict(good, cfg=[1]), dict(good, cfg=[None]), dict(good, cfg={}), dict(good, files=None),
+                 dict(good, files=[]), dict(good, files=5), dict(good, files={"a": 1}), dict(good, files=["a"]), dict(good, files=[None]),
+                 dict(good, files=[dict(file, path=None)]), dict(good, files=[dict(file, module=1)]),
+                 dict(good, files=[{"path": "a"}]), dict(good, files=[dict(file, added=1)]),
+                 dict(good, included_files=None), dict(good, included_files=[None]), {"state": "failed"},
+                 dict(FAILED, why=None), dict(FAILED, why=["refused"]), dict(FAILED, why="shape"), dict(FAILED, more=1),
+                 {"state": "absent", "why": "refused"}, {"state": "unusable", "why": "taken"}]
+        shape += [without(good, key) for key in good]
+        cases = [(value, "shape") for value in shape] + [
+            (dict(good, target="x86_64-windows"), "other-target"), (entry(tests=True), "other-tests")]
+        self.verdict()
+        record = self.stored_record()
+        for value, why in cases:
+            with self.subTest(value=value):
+                record["listings"]["crates"]["app"] = {"without_tests": value}
+                found = cargo_rattle._selection_of(record, None, "app", True, None)
+                self.assertEqual(found["entries"], {"without_tests": unusable(why)})
+                self.assertEqual(len(cargo_rattle._selection_lines(found)), 1)
+        for value in (dict(good, files=[dict(file, module=None)]), dict(good, cfg=[]), dict(good, cfg=["b", "a", ""]),
+                      dict(good, cfg=["test"]), dict(good, files=[{"path": "", "module": ""}])):  # shown as it is
+            record["listings"]["crates"]["app"] = {"without_tests": value}
+            self.assertEqual(cargo_rattle._selection_of(record, None, "app", True, None)["entries"]["without_tests"], value)
+
+    def test_a_cfg_that_was_lost_later_does_not_read_as_one_that_the_compiler_never_wrote(self):
+        self.verdict()
+        self.put_entries({"without_tests": without(entry(), "cfg"), "with_tests": entry(tests=True)})
+        self.assertEqual(self.states(), {"without_tests": "unusable", "with_tests": "listed"})
+        self.assertNotIn("no cfg", self.status())
+
+    def test_a_record_that_names_no_target_gives_no_selection(self):
+        self.verdict()
+        self.keep(without(self.stored_record(), "target"))  # it still counts, as one from before the key
+        self.assertEqual(self.selection()["entries"], dict.fromkeys(SLOTS, unusable("other-target")))
+
+    def test_a_target_is_a_name_that_is_compared_and_printed(self):
+        """Another target of proofs needs no change here: the name is made up, and the `cfg` is that of Linux."""
+        self.exec.crate_lines = lambda crate, tests: [crate_line(crate, tests, target="phantom64-none")]
+        with mock.patch.object(cargo_rattle, "PROOF_TARGET", "phantom64-none"):
+            self.verdict()
+            self.assertEqual(self.states(), dict.fromkeys(SLOTS, "listed"))
+            self.assertIn('target "phantom64-none", cfg ["debug_assertions", ', self.lines()[0])
+        self.verdict()
+        self.assertEqual(self.kept(), dict.fromkeys(SLOTS, unusable("other-target")))
+
+
+class Words(SelectionBase):
+    CONDITIONS = "cfg [%s]" % ", ".join(json.dumps(value) for value in CFG)
+
+    def test_a_listed_crate_as_a_person_sees_it(self):
+        self.verdict()
+        out = self.status().splitlines()
+        at = out.index("  covered by the verdict of `app`")
+        self.assertEqual(out[at + 1:at + 8], [
+            '  selection without its tests, %s: target "x86_64-linux", %s, 2 source files, 0 included files'
+            % (LISTED, self.CONDITIONS),
+            '    "target/prove/in/app/src/main.rt" (module "app")',
+            '    "target/prove/in/app/src/low.rt" (module "app::low")',
+            '  selection with its tests, %s: target "x86_64-linux", %s, 3 source files, 0 included files'
+            % (LISTED, self.CONDITIONS.replace('"unix"]', '"test", "unix"]')),
+            '    "target/prove/in/app/src/main.rt" (module "app")',
+            '    "target/prove/in/app/src/low.rt" (module "app::low")',
+            '    "target/prove/in/app/src/tests.rt" (module "app::tests")'])
+        self.assertEqual(out[-1], cargo_rattle._SELECTION_SAYS)
+
+    def test_a_compiler_without_cfg_the_same_files_and_one_of_each(self):
+        files = [{"path": "a.rs", "module": None}]
+        self.exec.crate_lines = lambda crate, tests: [crate_line(crate, tests, cfg=False, files=files,
+                                                                 included_files=["b.txt"])]
+        self.verdict()
+        tail = (': target "x86_64-linux", no cfg (the list of the compiler that ran then has no such key), '
+                "1 source file, 1 included file")
+        out = self.status().splitlines()
+        at = out.index("  covered by the verdict of `app`")
+        self.assertEqual(out[at + 1:at + 5], [
+            "  selection without its tests, " + LISTED + tail, '    "a.rs" (named by a macro)', '    "b.txt" (included)',
+            "  selection with its tests, " + LISTED + tail + ", the same files as without its tests"])
+
+    def test_the_lines_come_before_those_of_the_files_for_another_target(self):
+        write(self.dir / "src/low.windows.rt", "pub fn g() {}\n")
+        self.verdict()
+        out = self.status().splitlines()
+        self.assertGreater(out.index("  unproved  src/low.windows.rt (file for another target)"),
+                           out.index(self.lines()[1]))
+
+    def test_each_reason_has_its_words(self):
+        kept = "what the last proof run kept of the compiler's line cannot be used (%s)"
+        failed = "the compiler's listing failed in the last proof run (%s)"
+        for found, line in (
+                (dict(FAILED), failed % "it did not exit with 0"),
+                (dict(FAILED, why="timed-out"), failed % "it timed out"),
+                (dict(FAILED, why="no-whole-list"), failed % "it gave no whole list"),
+                (unusable("crate-line"), kept % "the list has not exactly one crate line"),
+                (unusable("other-crate"), kept % "the line names another crate"),
+                (unusable("other-target"), kept % "the line is not for the target of the record"),
+                (unusable("other-tests"), kept % "the line is for the other test setting"),
+                (unusable("shape"), kept % "a value has the wrong shape"), (unusable("too-large"), kept % "too large"),
+                (unusable("contradiction"), kept % "the entries contradict each other"),
+                (TAKEN, "the crate's results were taken from a folder of kept results, and no listing ran"),
+                (NOT_RUN, "its listing did not run, because the one without its tests failed")):
+            for slot, word in zip(SLOTS, ("without", "with")):
+                self.assertEqual(cargo_rattle._selection_lines({"not_listed": None, "entries": {slot: found}}),
+                                 ["selection %s its tests not listed: %s" % (word, line)])
+        for words in cargo_rattle._LISTING_WHY.values():
+            for word in words:
+                self.assertRegex(word, r"\A[a-z-]+\Z")
+
+    def test_text_of_the_line_is_quoted_and_starts_no_line_of_its_own(self):
+        odd = 'x"\\\n  selection \u202e\u3164\ud800\x7f' + "y" * 300
+        self.exec.crate_lines = lambda crate, tests: [crate_line(
+            crate, tests, cfg=[odd], files=[{"path": odd, "module": odd}], included_files=[odd])]
+        self.verdict()
+        out = self.status()
+        self.assertEqual(len(self.lines()), 2)
+        quoted = json.dumps(odd[:200]) + "..."
+        self.assertIn("cfg [%s], 1 source file" % quoted, out)
+        self.assertIn("    %s (module %s)\n    %s (included)\n" % (quoted, quoted, quoted), out)
+        self.assertTrue(quoted.isascii() and quoted.isprintable())
+        self.assertEqual(self.selection()["entries"]["without_tests"]["cfg"], [odd])  # whole for tools
+
+    def test_paths_and_conditions_are_those_that_the_compiler_wrote_in_its_order_and_each_entry_counts(self):
+        path = "/t/prove/in/app/src/x.rs"
+        files = [{"path": path, "module": name} for name in ("app::b", "app::a")]
+        self.exec.crate_lines = lambda crate, tests: [crate_line(
+            crate, tests, cfg=["unix", "b", "a"], files=files, included_files=[path] * 3)]
+        self.verdict()
+        self.assertTrue(self.lines()[0].endswith('cfg ["unix", "b", "a"], 2 source files, 3 included files'))
+        self.assertIn('    "%s" (module "app::b")\n    "%s" (module "app::a")\n    "%s" (included)\n' % (path, path, path),
+                      self.status())
+        self.assertEqual(self.selection()["entries"]["without_tests"]["files"], files)
+
+    def test_no_word_of_ours_says_that_something_was_shown(self):
+        self.verdict()
+        found = "\n".join(self.lines() + [cargo_rattle._SELECTION_SAYS, *(
+            text for words in cargo_rattle._LISTING_WHY.values() for text in words.values())])
+        self.assertNotRegex(found, r"\b(proved|verified|covered)\b")
 
 
 class Taken(KeptBase):
@@ -262,6 +595,78 @@ class Taken(KeptBase):
         crates = self.record(pkg)["listings"]["crates"]
         self.assertEqual(crates["low"], {"without_tests": TAKEN, "with_tests": TAKEN})
         self.assertEqual(crates["app"], {"without_tests": entry(), "with_tests": entry(tests=True)})
+        code, out, err = run_cargo_rattle("status", "--manifest-path", str(pkg / "Rattle.json"),
+                                          "--compiler", str(self.compiler))
+        self.assertEqual(code, 0, err)
+        for word in ("without", "with"):
+            self.assertEqual(out.count("  selection %s its tests not listed: the crate's results were taken from a folder "
+                                       "of kept results, and no listing ran\n" % word), 2)
+
+
+class Controls(SelectionBase):
+    """Each plants a fault in the check itself, and shows that the test above it would then fail."""
+
+    def test_without_the_table_of_pairs_two_entries_that_no_run_leaves_would_be_shown(self):
+        self.verdict()
+        self.put_entries({"without_tests": entry(), "with_tests": NOT_RUN})
+        with mock.patch.object(cargo_rattle, "_run_leaves", lambda *_: True):
+            self.assertEqual(self.states()["without_tests"], "listed")
+
+    def test_without_the_check_of_the_line_another_target_would_be_shown(self):
+        self.exec.crate_lines = lambda crate, tests: [crate_line(crate, tests, target="x86_64-windows")]
+        with mock.patch.object(cargo_rattle, "_listed_problem", lambda *_: None):
+            self.verdict()
+            self.assertIn('target "x86_64-windows"', self.status())
+
+    def test_without_the_bound_a_large_list_would_cost_the_verdict(self):
+        self.verdict()  # its record is one byte over what `status` reads, and was not measured
+        real, most = cargo_rattle._load_record, self.stored().stat().st_size - 1
+
+        def bounded(project, target):
+            with mock.patch.object(cargo_rattle, "_PROVE_KIT_TEXT", most):
+                return real(project, target)
+        with mock.patch.object(cargo_rattle, "_load_record", bounded):
+            self.assertEqual(self.report()["crates"][0]["state"], "unproved")
+
+    def test_with_an_answer_of_its_own_an_edited_crate_would_read_as_listed(self):
+        self.verdict()
+        self.edit("src/low.rt", "pub fn h() {}\n")
+        real = cargo_rattle._selection_of
+        with mock.patch.object(cargo_rattle, "_selection_of", lambda r, why, name, _, no: real(r, why, name, True, no)):
+            self.assertEqual(self.states(), dict.fromkeys(SLOTS, "listed"))
+
+
+@REAL
+class RealSelection(unittest.TestCase):
+    """The real compiler and its proof kit: the files of one target, and two bodies in one file."""
+
+    PLATFORM = {"src/lib.rs": "mod plat;\n#[cfg(windows)]\nmod w;\n#[cfg(unix)]\nmod u;\n",
+                "src/plat.rt": "pub fn id() -> u32 { 1 }\n", "src/plat.windows.rt": "pub fn id() -> u32 { 2 }\n",
+                "src/w.rs": "pub fn only_windows() -> u32 { 3 }\n", "src/u.rs": "pub fn only_unix() -> u32 { 4 }\n"}
+    ONE_FILE = {"src/lib.rs": "#[cfg(windows)]\npub fn value() -> u32 { 20 }\n#[cfg(unix)]\npub fn value() -> u32 { 10 }\n"}
+
+    def test_status_shows_the_files_that_the_compiler_listed(self):
+        for sources, wanted in ((self.PLATFORM, ["lib.rs", "plat.rt", "u.rs"]), (self.ONE_FILE, ["lib.rs"])):
+            with self.subTest(wanted), tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as home:
+                folder = Path(work)
+                write_package(folder, {"mini": {"path": ".", "deps": ["std"]}}, {**sources, "proofs/Lib.antt": TACTIC})
+                real, lists = cargo_rattle._contract_lines, []
+
+                def read(text):
+                    lists.append(real(text))
+                    return lists[-1]
+                with mock.patch.dict(os.environ, {"CARGO_RATTLE_HOME": home}), _cwd(folder), \
+                        mock.patch.object(cargo_rattle, "_contract_lines", read):
+                    code, _, err = run_cargo_rattle("prove", "--compiler", os.environ["RATTLE_COMPILER"])
+                    self.assertEqual(code, 0, err)
+                    code, out, err = run_cargo_rattle("status", "--json", "--compiler", os.environ["RATTLE_COMPILER"])
+                    self.assertEqual(code, 0, err)
+                entries = json.loads(out)["crates"][0]["selection"]["entries"]
+                self.assertEqual(list(entries), list(SLOTS))
+                for found, listed in zip(entries.values(), lists):
+                    self.assertEqual(found["state"], "earlier")
+                    self.assertEqual([Path(f["path"]).name for f in found["files"]], wanted)
+                    self.assertEqual(found["cfg"], listed[0].get("cfg"))  # null from a compiler without the key
 
 
 if __name__ == "__main__":

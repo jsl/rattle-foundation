@@ -10780,7 +10780,7 @@ def _load_record(project, target):
     return data, None
 
 
-# What `prove` keeps of the first line of each `contract-list` run, the line of the crate: the
+# What `prove` keeps of the first line of each `contract-list` run, the line of the crate, and `status` shows: the
 # record's optional key `listings`, {"format": 1, "crates": {CRATE: {"without_tests": ENTRY, "with_tests": ENTRY}}}.
 # An ENTRY has a `state` and
 #   listed     target, tests, cfg (null: the line has no such key), files (path and module) and included_files, as the
@@ -10793,6 +10793,20 @@ def _load_record(project, target):
 LISTINGS_FORMAT = 1
 _LISTING_BYTES = 1 << 20  # the most that one entry may take, as JSON without spaces
 _LISTINGS_BYTES = 8 << 20  # and all of them
+_LISTING_WHY = {
+    "failed": {"refused": "it did not exit with 0", "timed-out": "it timed out",
+               "no-whole-list": "it gave no whole list"},
+    "unusable": {"crate-line": "the list has not exactly one crate line", "other-crate": "the line names another crate",
+                 "other-target": "the line is not for the target of the record",
+                 "other-tests": "the line is for the other test setting", "shape": "a value has the wrong shape",
+                 "too-large": "too large"},
+    "absent": {"taken": "the crate's results were taken from a folder of kept results, and no listing ran",
+               "not-run": "its listing did not run, because the one without its tests failed"}}
+_CONTRADICTION = "contradiction"  # a word of the reader's own for `unusable`: no record holds it
+_SELECTION_SAYS = (
+    "a selection here is what the compiler's `contract-list` wrote, in a run of its own, over the copy of the sources "
+    "that the proof steps were given: it does not say what a proof step read, and two equal lists do not make two "
+    "builds the same program")
 
 
 def _unusable(why):
@@ -10842,6 +10856,104 @@ def _selection_entry(lines, name, tests, target):
     if why is None and _compact_size(entry) > _LISTING_BYTES:
         why = "too-large"
     return _unusable(why) if why else entry
+
+
+def _kept_entry(entry, tests, target):
+    """An ENTRY of a record as `status` takes it: itself, or `unusable` where no `prove` writes such a one."""
+    state = entry.get("state") if type(entry) is dict else None
+    if state == "listed":
+        why = _listed_problem(entry, tests, target)
+        return _unusable(why) if why else entry
+    if type(state) is str and state in _LISTING_WHY and set(entry) == {"state", "why"} \
+            and type(entry["why"]) is str and entry["why"] in _LISTING_WHY[state]:
+        return entry
+    return _unusable("shape")
+
+
+def _run_leaves(first, second, taken):
+    """Whether a run of `prove` can leave these two entries of one crate (SECOND is None where its tests are not
+    proved). TAKEN: the record says that the crate's results came from a folder."""
+    if taken or first["state"] == "absent":
+        whole = {"state": "absent", "why": "taken"}
+        return taken and first == whole and second in (None, whole)
+    if first["state"] == "failed":
+        return second in (None, {"state": "absent", "why": "not-run"})
+    if second is None:
+        return True
+    if first["state"] == second["state"] == "listed" and (first["cfg"] is None) != (second["cfg"] is None):
+        return False  # one compiler wrote both
+    return second["state"] != "absent"
+
+
+def _selection_of(record, why, name, counts, system):
+    """What `status` says of the selection of the crate NAME. RECORD and WHY are the answer of `_load_record`,
+    COUNTS is whether `status` gave the crate the state `proved`, and SYSTEM is why this system has no proofs, or None:
+    nothing is worked out here about either."""
+    def none(word, **more):
+        return {"not_listed": word, **more, "entries": {}}
+
+    if record is None:
+        return none("no-proofs-here", reason=system) if system else none("no-record", reason=why)
+    if "listings" not in record:
+        return none("no-listings")
+    listings = record["listings"]
+    if type(listings) is not dict or type(listings.get("format")) is not int \
+            or listings["format"] != LISTINGS_FORMAT or type(listings.get("crates")) is not dict:
+        return none("unreadable-listings")
+    if name not in listings["crates"]:
+        return none("no-entry")
+    kept, target = listings["crates"][name], record.get("target")
+    if type(kept) is not dict:
+        return {"not_listed": None, "entries": {"without_tests": _unusable("shape")}}
+    entries = {slot: _kept_entry(kept[slot], slot == "with_tests", target)
+               for slot in ("without_tests", "with_tests") if slot in kept}
+    if set(kept) - set(entries) or "without_tests" not in entries or not _run_leaves(
+            entries["without_tests"], entries.get("with_tests"), name in record.get("taken", ())):
+        entries = {slot: _unusable(_CONTRADICTION) for slot in ("without_tests", *entries)}
+    return {"not_listed": None, "entries": {
+        slot: dict(entry, state="earlier") if entry["state"] == "listed" and not counts else entry
+        for slot, entry in entries.items()}}
+
+
+def _selection_lines(selection):
+    """`_selection_of` for a person: a line for each entry, and under it one for each file."""
+    word = selection["not_listed"]
+    if word == "no-proofs-here":
+        return ["selection not listed: " + selection["reason"]]
+    if word == "no-record":
+        return ["selection not listed: no record of a proof run can be used (%s)" % selection["reason"]]
+    if word is not None:
+        return ["selection not listed: " + {
+            "no-entry": "the last proof run kept no listing of this crate",
+            "no-listings": "the record of the last proof run holds no listings",
+            "unreadable-listings": "the record's listings cannot be read"}[word]]
+    out, shown = [], []
+    for slot, entry in selection["entries"].items():
+        state = entry["state"]
+        start = "selection %s its tests" % ("with" if slot == "with_tests" else "without")
+        if state not in ("listed", "earlier"):
+            why = "the entries contradict each other" if entry["why"] == _CONTRADICTION \
+                else _LISTING_WHY[state][entry["why"]]
+            out.append("%s not listed: %s" % (start, {
+                "failed": "the compiler's listing failed in the last proof run (%s)",
+                "unusable": "what the last proof run kept of the compiler's line cannot be used (%s)",
+                "absent": "%s"}[state] % why))
+            continue
+        files, included = entry["files"], entry["included_files"]
+        same = (files, included) in shown
+        out.append("%s, as the compiler listed it in the %s: target %s, %s, %d source file%s, %d included file%s%s" % (
+            start, "proof run that the verdict is from" if state == "listed" else
+            "last proof run (this crate is under no verdict that counts now)", q(entry["target"], 200),
+            "no cfg (the list of the compiler that ran then has no such key)" if entry["cfg"] is None
+            else "cfg [%s]" % ", ".join(q(value, 200) for value in entry["cfg"]),
+            len(files), "" if len(files) == 1 else "s", len(included), "" if len(included) == 1 else "s",
+            ", the same files as without its tests" if same else ""))
+        if not same:
+            out += ["  %s (%s)" % (q(f["path"], 200), "named by a macro" if f["module"] is None
+                                   else "module " + q(f["module"], 200)) for f in files]
+            out += ["  %s (included)" % q(path, 200) for path in included]
+        shown.append((files, included))
+    return out
 
 
 def _differs(recorded, now):
@@ -11027,6 +11139,8 @@ def status_report(project, target, everything=False, compiler=None):
                 covered.setdefault(b, []).append(name)
 
     assumptions, may_lack = _assumptions_of(project, scans)
+    # not put into `shared`: what the end of the report says of a record is only of one that a program was checked by
+    record, no_record = shared["record"] if "record" in shared else _load_record(project, target)
 
     report_crates, counts = [], {k: 0 for k in ("proved", "proved-up-to", "unproved", "no-contract",
                                                 "foreign", "not-compiled", "tests")}
@@ -11040,8 +11154,10 @@ def status_report(project, target, everything=False, compiler=None):
         # the logic's axioms that a crate below this one accepts (its own, or a dependency's): a verdict
         # that took them in is "proved up to" them, never plain `proved`
         logic_axioms = sorted({ax for b in below for ax in _crate_axioms(crates[b])})
+        system = None  # why it has no proofs
         if IS_WINDOWS:  # `prove` refuses here, so no reason may send the reader to it
-            state, why = "unproved", "not proved here: proofs need Linux (nothing models Windows)"
+            system = "proofs need Linux (nothing models Windows)"
+            state, why = "unproved", "not proved here: " + system
         elif blocked(name):
             state, why = "unproved", blocked(name)
         elif name in covered:
@@ -11104,6 +11220,7 @@ def status_report(project, target, everything=False, compiler=None):
             functions.append(item)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
+                              "selection": _selection_of(record, no_record, name, state == "proved", system),
                               "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
                               "axioms": logic_axioms, "functions": functions})
@@ -11113,6 +11230,7 @@ def status_report(project, target, everything=False, compiler=None):
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
+              "selection_says": _SELECTION_SAYS,
               "crates": report_crates}
     if axioms:
         report["axioms"] = axioms  # the logic axioms that a crate of the proof accepted
@@ -11159,6 +11277,7 @@ def status_text(report):
                                                  "library", c["files"], "" if c["files"] == 1 else "s",
                                                  c["state"]))
         out.append("  " + c["why"])
+        out += ["  " + line for line in _selection_lines(c["selection"])]
         for path in c["unproved_files"]:
             out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
@@ -11207,6 +11326,8 @@ def status_text(report):
                    "write to it: %s" % (len(report["taken_crates"]), "" if len(report["taken_crates"]) == 1 else "s",
                                         ", ".join(report["taken_crates"])))
     out.append("every proof rests on " + report["rests_on"])
+    if report["crates"]:
+        out.append(report["selection_says"])
     return "\n".join(visible(line) for line in out)
 
 
