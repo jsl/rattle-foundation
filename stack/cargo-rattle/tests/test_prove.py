@@ -101,6 +101,7 @@ class Exec:
         self.lists = []  # each such command
         self.foreign = {}  # {crate: the foreign functions that the compiler names}
         self.list_ends = None  # None: a whole list; "refused", "nothing" or "cut": no list that counts
+        self.crate_lines = None  # (crate, with its tests) -> the objects that a list starts with: its line of the crate
 
     def __call__(self, command, cwd, env, what):
         if command[1] == "contract-list":
@@ -111,6 +112,8 @@ class Exec:
                 crate = command[command.index("--crate-name") + 1]
                 lines = [{"reason": "function", "version": 1, "path": name, "implementation": "foreign"}
                          for name in self.foreign.get(crate, [])]
+                if self.crate_lines:
+                    lines = self.crate_lines(crate, "--tests" in command) + lines
                 if self.list_ends != "cut":
                     lines.append({"reason": "contracts-finished", "version": 1})
                 path = Path(command[command.index("--output") + 1])

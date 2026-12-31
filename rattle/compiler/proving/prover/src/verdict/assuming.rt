@@ -19,7 +19,7 @@ use crate::link::{code_module, code_of};
 use crate::select::find_missing;
 use crate::target::{all_for_the_build, for_the_build};
 use crate::theorem::foreign::foreign_library;
-use crate::{Error, Prover, Theorem};
+use crate::{Error, Prover, SemanticTarget, Theorem};
 use antt::{Fields, Module, Project, StoredInterface, Term};
 use base::{ItemId, Name};
 use codegen::{Named, Unit};
@@ -136,7 +136,7 @@ impl Prover {
         let stand_ins = add_stand_ins(&mut project, &theorems, &imports);
         let mut typed: Vec<&Theorem> = theorems.iter().collect();
         typed.push(&stand_ins);
-        add_typing(&mut project, &typed, limits);
+        add_typing(&mut project, &typed, SemanticTarget::X64, limits);
 
         let stacked: Vec<&Theorem> = stacked.iter().map(|it| it.1).collect();
         let layers = layers_of(&stacked);
@@ -300,6 +300,7 @@ fn program_theorem(
     define_axioms(&mut program, theorems, &added, stacked, imports, limits);
 
     let host = Host {
+        target: SemanticTarget::X64,
         limits,
         has_routines: false,
         has_imports: true,
@@ -390,7 +391,7 @@ fn statement(code: Term, main_crate: &str, limits: CompilationConfig) -> Term {
     let contracts = statements::Library::Contracts.path(main_crate);
     let is_verified = verified("IsVerifiedBeside")
         .apply(Term::Innermost(1))
-        .apply(staged::target())
+        .apply(SemanticTarget::X64.quoted())
         .apply(staged::quote_limits(limits))
         .apply(cite("RattleLinux", "SystemCalls", "linux_calls"))
         .apply(cite("RattleLinuxInputs", "Inputs", "linux_loader"))

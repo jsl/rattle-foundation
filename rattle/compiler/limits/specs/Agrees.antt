@@ -1,11 +1,18 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The largest size and alignment of a type are the ones that MIR's semantics gives x86-64.
+-- The largest size and alignment of a type are the ones that MIR's semantics gives x86-64. A pointer has as many bits as
+-- it gives each of its targets.
 
-from Rattle.limits.specs.TheConstants use MAX_ALIGN, MAX_TYPE_BYTES
-from RattleLanguage.Target use max_align, max_type_size, x86_64
+from Prim.Native.Nat use ◌*◌
+from Rattle.limits.specs.TheConstants use MAX_ALIGN, MAX_TYPE_BYTES, POINTER_BITS
+from RattleLanguage.Target use max_align, max_type_size, wasm64, word_bytes, x86_64
 from std.Path use refl, ◌≡◌
 
 pub agrees : (MAX_TYPE_BYTES ≡ max_type_size x86_64) × (MAX_ALIGN ≡ max_align x86_64)
 agrees = (refl, refl)
+
+-- One part for each target.
+pub pointers_agree :
+    (POINTER_BITS ≡ 8 * word_bytes x86_64) × (POINTER_BITS ≡ 8 * word_bytes wasm64)
+pointers_agree = (refl, refl)

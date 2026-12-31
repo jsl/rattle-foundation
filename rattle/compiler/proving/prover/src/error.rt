@@ -73,6 +73,12 @@ pub enum Error {
     NotProved(Name, Option<Name>),
     /// A verdict with axioms doesn't allow this function, for this reason.
     NoAxiom(Name, Name),
+    /// This `asm fn` is in a program whose verdict is about a target that isn't x86-64.
+    NeedsX86(Name),
+    /// Nothing was given that proves this crate.
+    NoTheorem(Name),
+    /// This crate asks for other facts of the host than these, in antt's words.
+    OtherHostFacts(Name, Vec<String>, String),
     /// The program of such a verdict calls no foreign function.
     NoImports,
     /// The program uses this item of an `extern "Rattle"` block, and no crate defines it.

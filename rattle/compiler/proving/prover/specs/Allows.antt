@@ -140,6 +140,8 @@ allowances = [
   ("verdict::add_typing", unrestricted),
   ("verdict::add_typing_of", unrestricted),
   ("verdict::add_typing_with", unrestricted),
+  ("verdict::asked::HostFact::impl-Drop::drop", fallible_allocations),
+  ("verdict::asked::impl-Prover::check_host_facts", unrestricted),
   ("verdict::assuming::ConditionalVerdict::impl-Drop::drop", fallible_allocations),
   ("verdict::assuming::Import::impl-Drop::drop", fallible_allocations),
   ("verdict::assuming::impl-ConditionalVerdict", no_more),
@@ -150,6 +152,9 @@ allowances = [
   ("verdict::impl-Verdict::into_crates", fallible_allocations),
   ("verdict::layer::Assembled::impl-Drop::drop", fallible_allocations),
   ("verdict::layer::Layer::impl-Drop::drop", fallible_allocations),
+  ("verdict::mir_alone::MirVerdict::impl-Drop::drop", fallible_allocations),
+  ("verdict::mir_alone::impl-MirVerdict", no_more),
+  ("verdict::mir_alone::impl-Prover::check_mir_alone", unrestricted),
   ("verdict::staged::Host::impl-Clone::clone", no_more),
   ("verdict::staged::impl-Host::has_stand_ins", no_more),
 ]

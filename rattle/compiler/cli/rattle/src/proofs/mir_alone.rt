@@ -1,0 +1,145 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The steps that link theorems for a target with no machine model. They write text, and no program.
+
+ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
+
+use super::{list_selections, read_theorems, start, without_sources};
+use cli::arguments::{Arguments, name_and_path};
+use cli::{disk, messages};
+use driver::Platform;
+use base::Name;
+use pool::Pool;
+use prover::{HostFact, MirVerdict, SemanticTarget};
+
+/// `verdict --target wasm64-unknown-unknown`.
+#[unconfined]
+pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
+    panics_only_if { AnttMayPanic }
+{
+    let (prover, known) = start(arguments)?;
+    let (theorems, proved, _, selections) = read_theorems(arguments, &known, pool)?;
+    let verdict = prover
+        .check_mir_alone(
+            theorems,
+            &proved,
+            arguments.crate_name,
+            SemanticTarget::Wasm64,
+            arguments.limits,
+        )
+        .map_err(without_sources)?;
+    let described = prover
+        .describe_axioms(verdict.axioms())
+        .map_err(without_sources)?;
+
+    list_selections(arguments, &selections)?;
+    let text = text_of(arguments.crate_name, &verdict, &described);
+    disk::write(arguments.output, text.as_bytes())?;
+    disk::note(
+        "Built without proof of any module: there is none. This verdict is about MIR alone, for a draft target",
+    )
+}
+
+/// What antt checked, in words and as a term, and what it didn't.
+#[never_panics]
+fn text_of(main_crate: &str, verdict: &MirVerdict, axioms: &[String]) -> String {
+    let mut text = String::from("Built without proof of any module: there is none.\n\n");
+    text.push_str("antt checked a theorem of this type:\n");
+    text.push_str("  IsVerified wasm64 limits (λ _. none) no_loader.launcher.loader code main\n");
+    text.push_str(&format!("    (λ _. claim_of Rattle.{main_crate}.contracts.main-claim nil)\n\n"));
+    text.push_str("In words: this checked MIR keeps `main`'s contract, for the draft target wasm64, over a host that\n");
+    text.push_str("gives facts 0 to 3 of HostFacts.antt and answers no system call. The target and the host are a\n");
+    text.push_str("private draft, agreed with nobody.\n\n");
+    text.push_str("It says nothing about an optimizer, a translation to WebAssembly, a module's bytes or an engine.\n\n");
+    text.push_str(&format!("limits: {}\n", messages::limits(verdict.limits())));
+    text.push_str("the functions in `code`, by crate:\n");
+    for (krate, functions) in verdict.crates() {
+        text.push_str(&format!("  {} {functions}\n", krate.as_str()));
+    }
+    text.push_str("the logic's axioms that the proofs may use:\n");
+    if axioms.is_empty() {
+        text.push_str("  none\n");
+    }
+    for it in axioms {
+        text.push_str(&format!("  {it}\n"));
+    }
+    text
+}
+
+/// antt compares each `--asks` with what the crate's theorem imports. The list says for which target, as the facts of one
+/// are not those of another.
+#[unconfined]
+pub fn host_facts(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
+    panics_only_if { AnttMayPanic }
+{
+    // Sorted, so that one set of facts has one text.
+    let mut asks = Vec::new();
+    for word in &arguments.asks {
+        asks.push(name_and_path(word)?);
+    }
+    asks.sort();
+    let mut said: Vec<(&str, Vec<HostFact>)> = Vec::new();
+    for (krate, facts) in asks {
+        if matches!(said.last(), Some(it) if it.0 == krate) {
+            return Err(format!(
+                "error: `{krate}` has more than one `--asks`; give all of its facts in one"
+            ));
+        }
+        said.push((krate, facts_in(krate, facts)?));
+    }
+    let (prover, known) = start(arguments)?;
+    let (theorems, proved, _, _) = read_theorems(arguments, &known, pool)?;
+    let (target, status) = match arguments.platform {
+        Platform::Web => (SemanticTarget::Wasm64, ", a draft target"),
+        Platform::Linux | Platform::Windows => (SemanticTarget::X64, ""),
+    };
+    prover
+        .check_host_facts(theorems, arguments.is_sliced, &proved, target, &said)
+        .map_err(without_sources)?;
+
+    let mut text = format!(
+        "facts of the host for {}{status}; their numbers are a draft, agreed with nobody\n",
+        arguments.platform.name(),
+    );
+    for (krate, facts) in &said {
+        let numbers: Vec<String> = facts.iter().map(HostFact::text).collect();
+        text.push_str(&format!("{krate} asks facts {{{}}}\n", numbers.join(", ")));
+    }
+    disk::write(arguments.output, text.as_bytes())
+}
+
+/// A word that isn't a number is the name of a system call. The numbers come first, and both are sorted.
+#[never_panics]
+fn facts_in(krate: &str, words: &str) -> Result<Vec<HostFact>, String> {
+    let (mut numbers, mut calls) = (Vec::new(), Vec::new());
+    if !words.is_empty() {
+        for word in words.split(",") {
+            match word.parse::<u64>() {
+                Ok(number) => numbers.push(number),
+                Err(_) => calls.push(word),
+            }
+        }
+    }
+    numbers.sort();
+    calls.sort();
+
+    let mut facts: Vec<HostFact> = Vec::new();
+    for number in numbers {
+        facts.push(HostFact::Numbered(number));
+    }
+    for call in calls {
+        facts.push(HostFact::Call(Name::new(call)));
+    }
+    let mut last = None;
+    for fact in &facts {
+        let text = fact.text();
+        if last.as_ref() == Some(&text) {
+            return Err(format!(
+                "error: `--asks {krate}={words}` names the fact `{text}` more than once"
+            ));
+        }
+        last = Some(text);
+    }
+    Ok(facts)
+}

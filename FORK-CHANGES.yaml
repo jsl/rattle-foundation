@@ -1618,7 +1618,53 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `contract-list` step (#198); tell the user which limits to check if the compiler cannot start its first thread (#517)"}
   - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The `contract-list` step reads what a `$name` stands for in a contract that a macro wrote, so the program depends on `expansion` (#198)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `contract_list::run` and `contract_list::resolved` may do (#198)"}
-  - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198)"}
+  - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198); `Session::configuration`, for the same step to list the conditions of `cfg` that hold (#720)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say that the conditions of `cfg` in the contract list are those of its own run, and that no executable records them, and what `OUTPUT.selections` says beside a verdict (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A theorem names the selection that it read, and a verdict writes those of its theorems beside its file (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "The list of a theorem says what the theorem leaves out (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "An `--untracked` step has the interfaces' own checksums too, and none of whole files, and its theorem names those of its own interfaces (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The module `selection` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `proofs::list_selections` may do (#720)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `disk::remove_old_lists` may do; `steps::sum_of` has a new name (#720)"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`selections_beside`, and its removal with the list of axioms (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`source_hash`, for a verdict to name its compiler, and the target, test mode and conditions that an interface was made with (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "Every step that reads interfaces can say which, by their crates and their own checksums (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The option `--hash-output` of `mir` and the proof steps (#720)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The bootstrap compiler refuses `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`check_mir` and `write_mir`, the two halves of the `mir` step, since `--hash-output` hashes what is between them (#720)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `steps::write_mir` may do, which `steps::finish` did (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `mir` step with `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/testing.rt", "change": "edited", "why": "`hexadecimal` is public in the crate, for `--hash-output` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The program depends on `mir_hash` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `hashes::mir` may do (#720)"}
+  - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Lists the test and the files of `mir_hash` (#720)"}
+  - {"path": "rattle/compiler/backend/README.md", "change": "edited", "why": "Names `mir_hash` (#720)"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "`Module::is_left_out` is public, for the selection to say it (#720)"}
+  - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`missing`: the paths that had no file (#720)"}
+  - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `missing` (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A verdict refuses a theorem whose `selection` names another target than its statement's (#720)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `targets` exercises refusals for mixed-target inputs (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A step that proves refuses an interface that was made for another target (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`Arguments::checks_proofs`, for that refusal (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`check_for_proof`, the refusal of a file that was made for another target (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "The first line of contracts names their target, and a step that proves refuses another's (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs/beside.rt", "change": "edited", "why": "The files beside contracts name their target too (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "An interface has its test mode and the conditions of its `cfg` (#720)"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`Summed` has what an interface was made with, and `made_over_beside` names the file that says what it was made over (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "The steps that write interfaces give back which ones they read (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/contract_list/functions.rt", "change": "edited", "why": "Say that a function is an `asm fn` (#720)"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "`MadeFor`: the first line of an interface names another target that an interface below it was made for (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "The steps that write interfaces note that target (#720)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A step that proves refuses an interface that is `over` another target (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/testing.rt", "change": "edited", "why": "`--if-io-tests` refuses the interfaces that `--interface` does (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The module `made_over`, which lists what an interface was made over (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`check_hash_output`, the refusals of `--hash-output` that come after the older files are removed (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Checks `--hash-output` once the older files are removed (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "A theorem of no tests has a list of hashes too (#720)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--help` says that the target wasm64 is a draft (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "Names no program that isn't here (#720)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `made_over::run` may do (#720)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The steps that write interfaces give back what they read (#720)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `contract_list_test` (#198)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Link the page of `cargo rattle contracts` (#198)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say that cargo rattle prove puts the numbers of a refused goal in the user's names, and that --run-values runs the function on them; `repr(packed)` is no longer listed as missing (#229)"}

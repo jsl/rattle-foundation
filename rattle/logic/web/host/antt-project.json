@@ -1,0 +1,26 @@
+{
+  "name": "RattleWebHost",
+  "mounts": {
+    "RattleAssertions": "../../assertions",
+    "RattleContracts": "../../contracts",
+    "RattleDenotation": "../../semantics/denotation",
+    "RattleDescriptions": "../../descriptions",
+    "RattleGuarantees": "../../guarantees",
+    "RattleIntegers": "../../semantics/integers",
+    "RattleLanguage": "../../semantics/language",
+    "RattleMachine": "../../semantics/machine",
+    "RattleMemory": "../../semantics/memory",
+    "RattleOwnership": "../../ownership",
+    "RattleSep": "../../sep",
+    "RattleSpecs": "../../specs",
+    "RattleStatements": "../../statements",
+    "RattleTriples": "../../triples",
+    "native": "../../../antt/lib/native",
+    "std": "../../../antt/lib"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

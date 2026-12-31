@@ -5,7 +5,7 @@
 
 use crate::*;
 use layout::{Concrete, Error, ItemMap, Layouts, Types};
-use limits::{CompilationConfig, MAX_ALIGN, MAX_TYPE_BYTES};
+use limits::{CompilationConfig, MAX_ALIGN, MAX_TYPE_BYTES, POINTER_BITS};
 use mir::{IntTy, List, OrderBuf, Repr, Term, Ty};
 
 const U8: Ty = Ty::Int(IntTy::U8);
@@ -61,6 +61,21 @@ fn sizes(draft: &Draft, repr: OwnedRepr) -> Option<(u64, u64)> {
     function.named(OPTION, &[0]);
     let layouts = program.layouts(&function);
     Some((size(&layouts, 0)?, size(&layouts, 1)?))
+}
+
+/// `limits` compares this number with the logic's targets.
+#[test]
+fn a_word_has_the_logics_pointer_width() {
+    let mut function = Draft::new(0);
+    let words = [Ty::Usize, Ty::Isize, Ty::RawPointer, Ty::NonNull];
+    for ty in words {
+        function.term(&Term::Type(ty));
+    }
+    let program = Program::new();
+    let layouts = program.layouts(&function);
+    for index in 0..words.len() as u32 {
+        assert_eq!(size(&layouts, index), Some(POINTER_BITS / 8));
+    }
 }
 
 #[test]

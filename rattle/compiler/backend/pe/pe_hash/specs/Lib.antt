@@ -6,6 +6,7 @@
 -- A word is a number below 2 ^ 32, a byte one below 2 ^ 8, and a message a list of bytes (the standard's are of bits).
 -- `get_or list i 0` is the element at `i`, counted from 0, and no element past the end is used.
 
+pub mod Allows
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from native.Bool use ltb

@@ -1,0 +1,8 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A draft of a host for a WebAssembly module, for a statement about MIR alone. Agreed with nobody: see `wasm64` in
+-- `RattleLanguage.Target`. Nothing here says that an engine is such a host.
+
+pub mod Host
+pub mod Proofs

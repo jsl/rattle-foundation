@@ -21,6 +21,7 @@ Each preset has its own specializer, since one for both is slower. A dev build's
 | `object/`, `link/`, `runtime/` | Object files, the linker, and the code that every executable has. |
 | `refinement/` | What it means for machine code to do what its MIR does. |
 | `bodies/` | Holds a crate's MIR, and picks the bodies that other crates may see. |
+| `mir_hash/` | Names MIR by the SHA-256 of its items. |
 | `fallback/` | Names a function that a pass gave up on, with the pass and its reason. |
 | `hooks/` | Empty functions, by which O3 shows each version of a function to [a profiling tool](../../tools/frames/README.md). |
 

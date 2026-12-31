@@ -230,6 +230,10 @@ pub const MAX_COPIED_ELEMENTS: u64 = 8;
 /// A static with more stays writable, so that its zeros take no room in the executable.
 pub const MAX_ELEMENTS_IN_PLACE: u64 = 1 << 20;
 
+/// The bits of a pointer and of a `usize`, on each target. `specs/Agrees.antt` compares this with the targets of MIR's
+/// semantics, and the tests of `cfg` and of the layouts compare what those say with this.
+pub const POINTER_BITS: u64 = 64;
+
 /// The most bytes in a type, which is the largest `isize`.
 pub const MAX_TYPE_BYTES: u64 = i64::MAX as u64;
 

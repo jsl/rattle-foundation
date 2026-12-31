@@ -6,10 +6,14 @@
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
 mod beside;
+pub mod mir_alone;
 
 use crate::axioms;
+use crate::contract_list::places::Texts;
+use crate::hashes;
 use crate::ids::{Ids, StoredIds};
 use crate::inputs::{Inputs, StoredInputs};
+use crate::selection::{self, StoredNames};
 use crate::sources::Sources;
 use antt::{Interface, StoredInterface};
 use base::{IdVec, Name};
@@ -18,7 +22,7 @@ use cli::disk::Summed;
 use cli::header::{self, Kind};
 use cli::steps::{open_summed, whole_crate};
 use cli::{disk, lints, messages, render};
-use driver::{Session, Tests};
+use driver::{Platform, Session, Tests};
 use elaborate::Elaborated;
 use encoding::{Encode, SharedBytes};
 use known_logic::{Files, KnownLogic, Lacks};
@@ -26,7 +30,8 @@ use limits::{CompilationConfig, DEFAULT_STACK_BYTES, DEFAULT_TABLE_SPACE_BYTES};
 use link_versions::Versions;
 use pool::Pool;
 use prover::{
-    Computed, Contracts, Interfaces, Layers, Layouts, Logic, Prover, Selection, Theorem, all_layers,
+    Computed, Contracts, Interfaces, Layers, Layouts, Logic, Prover, Selection, SemanticTarget, Theorem,
+    all_layers,
 };
 use resolve::Expansion;
 use runtime::RuntimeConfig;
@@ -34,6 +39,10 @@ use types::Items;
 
 /// An interface with no records begins with its checksum, which ties it to the rest of its file.
 const CHECKSUM_BYTES: usize = 16;
+
+/// What the statement of a verdict that writes a program is about, in the prover's `statement`: Linux's system calls and
+/// its loader on x86-64. It isn't the target that the program is written for, which is `arguments.platform`.
+const STATED_FOR: Platform = Platform::Linux;
 
 #[unconfined]
 pub fn logic(arguments: &Arguments<'_>) -> Result<(), String>
@@ -141,7 +150,8 @@ pub fn contracts(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     let (records, rest) = Interface::split_records(interface.as_bytes());
     let records = SharedBytes::from_vec(records.to_vec());
     beside::write(arguments, &known, beside::RECORDS, &records, &mut inputs)?;
-    write_before(&known, arguments.output, inputs, contracts, rest)
+    let first_line = header::of_contracts(arguments.platform.name());
+    write_before(&known, arguments.output, first_line, inputs, contracts, rest)
 }
 
 #[never_panics]
@@ -281,7 +291,7 @@ fn read_with_passed(
     records: &[&str],
 ) -> Result<(IdVec<(), Contracts>, Whole), String> {
     let whole = read_whole(arguments, known, path, Some(arguments.crate_name), records)?;
-    Ok((beside::read(known, path, beside::PASSED, &whole.0)?, whole))
+    Ok((beside::read(arguments, known, path, beside::PASSED, &whole.0)?, whole))
 }
 
 /// The crate `own` gets its records back, since its theorem takes them to the verdict.
@@ -294,13 +304,13 @@ fn read_whole(
     own: Option<&str>,
     other_records: &[&str],
 ) -> Result<Whole, String> {
-    let (inputs, contracts, mut interface) = read_before::<Contracts>(arguments, known, path)?;
+    let (inputs, contracts, mut interface) = read_before::<Contracts>(arguments, known, path, Some(arguments.platform.name()))?;
     if own == Some(contracts.krate()) {
-        let records: SharedBytes = beside::read(known, path, beside::RECORDS, &inputs)?;
+        let records: SharedBytes = beside::read(arguments, known, path, beside::RECORDS, &inputs)?;
         interface.records = records.as_slice().to_vec();
     }
     for other in other_records {
-        let records: SharedBytes = read(known, other)?;
+        let records: SharedBytes = decode(known, other, &disk::read(other)?, Some(arguments.platform.name()))?;
         interface.records.extend_from_slice(records.as_slice());
     }
     Ok((inputs, contracts, interface))
@@ -326,7 +336,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
 {
     // Every proved build runs this with `--tests` too. With no tests there is no harness to read the output.
     if arguments.tests == Tests::Kept && !crate::testing::has_test_code(arguments, pool)? {
-        return disk::write(arguments.output, &[]);
+        return hashes::write_nothing(arguments);
     }
 
     let (prover, known) = start(arguments)?;
@@ -342,6 +352,9 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         lints::report(&session, arguments.lints_more)?;
     }
 
+    let texts = Texts::new(arguments.crate_name, &session);
+    let selection = selection::new(arguments, &session, &texts, &summed);
+
     let mir = whole_crate(&batches);
     let mut written = with_bodies(&mir, session.items());
     for item in session.items().added() {
@@ -356,6 +369,10 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     let mut sources = Sources::new(arguments.crate_name, &session, computed, expansions);
     let specs = sources.read_library(&arguments.spec_files, arguments.tests)?;
     let proofs = sources.read_library(&arguments.antt_files, arguments.tests)?;
+    let mut hashed = None;
+    if arguments.hash_output.is_some() {
+        hashed = Some(hashes::of_theorem(&session, &mir, &sources));
+    }
     // A file keeps its number even when the prover moves it to another library.
     let mut paths = std::collections::BTreeMap::new();
     if let Some(folder) = arguments.antt_lsp {
@@ -389,7 +406,8 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
             "error: a library's theorem isn't proved until its statics are typed: run the `typing` step on it, and give this step `--then-typing` to say so",
         ));
     }
-    inputs.add_own_interfaces(arguments, pool)?;
+    let given = inputs.add_own_interfaces(arguments, pool)?;
+    let names = (selection, selection::gives(arguments.crate_name, given));
 
     let proved = prover
         .check_theorem(
@@ -406,6 +424,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 unproved: &arguments.unproved_modules,
                 is_sliced: arguments.is_sliced,
                 uses_avx512: arguments.uses_avx512,
+                refuses_assembly: matches!(arguments.platform, Platform::Web),
                 is_trial: arguments.is_trial,
                 editor: arguments.antt_lsp.map(
                     |_|
@@ -424,18 +443,29 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
             { sources.render(&errors) },
         );
 
+    if let (Some(lines), Ok(Some((theorem, _)))) = (&mut hashed, &proved) {
+        lines.push(hashes::left_out(arguments, &mir, theorem));
+    }
+
     // The process is about to exit, so freeing these would only waste time.
     std::mem::forget(sources);
     std::mem::forget((bodies, mir, batches, session));
     match proved? {
-        Some((theorem, interface)) => write_theorem(
-            &known,
-            arguments.output,
-            inputs,
-            Ids::new(),
-            theorem,
-            &interface,
-        ),
+        Some((theorem, interface)) => {
+            write_theorem(
+                &known,
+                arguments.output,
+                inputs,
+                Ids::new(),
+                names,
+                theorem,
+                &interface,
+            )?;
+            match hashed {
+                Some(lines) => hashes::write_beside(arguments, "theorem", lines),
+                None => Ok(()),
+            }
+        }
         None => Ok(()),
     }
 }
@@ -446,6 +476,7 @@ fn write_theorem(
     path: &str,
     inputs: Inputs,
     ids: Ids,
+    names: StoredNames,
     theorem: Layers,
     interface: &Interface,
 ) -> Result<(), String>
@@ -453,8 +484,8 @@ fn write_theorem(
 {
     let (records, rest) = Interface::split_records(interface.as_bytes());
     let ids = ids.with_own()?.into_stored();
-    let head = ((ids, theorem), SharedBytes::from_vec(records.to_vec()));
-    write_before(known, path, inputs, head, rest)
+    let head = (((ids, names), theorem), SharedBytes::from_vec(records.to_vec()));
+    write_before(known, path, header::new(Kind::Proof, Versions::none()), inputs, head, rest)
 }
 
 #[never_panics]
@@ -463,11 +494,12 @@ fn read_theorem(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     path: &str,
-) -> Result<(Inputs, StoredIds, Layers, StoredInterface), String> {
-    let (inputs, head, mut interface) = read_before(arguments, known, path)?;
-    let ((ids, theorem), records): ((StoredIds, Layers), SharedBytes) = head;
+) -> Result<(Inputs, (StoredIds, StoredNames), Layers, StoredInterface), String> {
+    // Each step that reads one compares the name that it has in its `selection`.
+    let (inputs, head, mut interface) = read_before(arguments, known, path, None)?;
+    let ((made, theorem), records): (((StoredIds, StoredNames), Layers), SharedBytes) = head;
     interface.records = records.as_slice().to_vec();
-    Ok((inputs, ids, theorem, interface))
+    Ok((inputs, made, theorem, interface))
 }
 
 /// A static's body may declare a closure's type, and an inherited method's says how it would call the default.
@@ -514,7 +546,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     let mut layouts: Vec<Layouts> = Vec::new();
     for below in &arguments.contracts {
         let (made_from, whole, interface) = read_whole(arguments, &known, below, None, &[])?;
-        layouts.push(beside::read(&known, below, beside::LAYOUTS, &made_from)?);
+        layouts.push(beside::read(arguments, &known, below, beside::LAYOUTS, &made_from)?);
         if interfaces
             .insert(Name::new(whole.krate()), interface)
             .is_some()
@@ -524,7 +556,18 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
         contracts.push(whole);
     }
 
-    let (inputs, made, untyped, proved) = read_theorem(arguments, &known, path)?;
+    let (inputs, (made, names), untyped, proved) = read_theorem(arguments, &known, path)?;
+    // The types are checked for one target, and the theorem says which one its source was chosen for.
+    let chosen_for = selection::target_of(&names);
+    if chosen_for != arguments.platform.name() {
+        return Err(format!(
+            "error: {path} is the theorem of a source chosen for {chosen_for}, so its `typing` takes `--target {chosen_for}`"
+        ));
+    }
+    let target = match arguments.platform {
+        Platform::Web => SemanticTarget::Wasm64,
+        Platform::Linux | Platform::Windows => SemanticTarget::X64,
+    };
     let theorem = prover
         .check_typing(
             untyped,
@@ -532,6 +575,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
             &contracts,
             &interfaces,
             &layouts,
+            target,
             arguments.limits,
         )
         .map_err(without_sources)?;
@@ -539,12 +583,14 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     // A verdict reads the untyped theorem, and type checks its own slice.
     if arguments.is_sliced {
         Ids::new().with_own()?;
-        return disk::write(arguments.output, b"passed\n");
+        disk::write(arguments.output, b"passed\n")?;
+        return hashes::of_files(arguments, "typing", Vec::new());
     }
     let proved = read_stored(proved)?;
     let mut ids = Ids::new();
     ids.add_all(made.into_vec())?;
-    write_theorem(&known, arguments.output, inputs, ids, theorem, &proved)
+    write_theorem(&known, arguments.output, inputs, ids, names, theorem, &proved)?;
+    hashes::of_files(arguments, "typing", Vec::new())
 }
 
 /// antt compares the MIR in the theorems' files with what they prove.
@@ -553,7 +599,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     panics_only_if { AnttMayPanic }
 {
     let (prover, known) = start(arguments)?;
-    let (theorems, proved, ids) = read_theorems(arguments, &known, pool)?;
+    let (theorems, proved, ids, selections) = read_theorems(arguments, &known, pool)?;
 
     let verdict = prover
         .check_program(
@@ -576,6 +622,11 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         note_space(config)?;
     }
 
+    let mut hashed = Vec::new();
+    if arguments.hash_output.is_some() {
+        hashed = hashes::of_program(&verdict);
+    }
+    list_selections(arguments, &selections)?;
     let written = if arguments.writes_mir {
         list_axioms(arguments.output, &described)?;
         crate::proved::write_mir(arguments, verdict, ids)
@@ -583,28 +634,30 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         crate::proved::write_executable(arguments, &verdict, ids, config, &described, pool)
     };
     if let Err(message) = written {
-        disk::remove_old(&disk::axioms_beside(arguments.output))?;
+        disk::remove_old_lists(arguments.output)?;
         return Err(message);
     }
-    Ok(())
+    hashes::of_files(arguments, "verdict", hashed)
 }
 
-/// All the crates' layers, each crate's interface, and the ids that their steps made.
+/// All the crates' layers, each crate's interface, the ids that their steps made, and what each theorem says that
+/// it read.
 #[never_panics]
 #[unconfined]
 fn read_theorems(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     pool: &Pool,
-) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids), String> {
+) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredNames>), String> {
     let (mut made_from, mut crates, mut proved) = (Vec::new(), Vec::new(), Vec::new());
-    let mut ids = Ids::new();
-    for file in pool.map(
-        &arguments.inputs,
-        |path| read_theorem(arguments, known, path),
-    ) {
-        let (inputs, made, layers, interface) = file?;
+    let (mut ids, mut selections) = (Ids::new(), Vec::new());
+    let stated = stated_for(arguments.platform);
+    let files = pool.map(&arguments.inputs, |path| read_theorem(arguments, known, path));
+    for (path, file) in arguments.inputs.iter().zip(files) {
+        let (inputs, (made, names), layers, interface) = file?;
+        check_chosen_for(path, selection::target_of(&names), stated)?;
         ids.add_all(made.into_vec())?;
+        selections.push(names);
         made_from.push(inputs);
         crates.push(layers);
         proved.push(interface);
@@ -613,7 +666,27 @@ fn read_theorems(
     for (path, inputs) in arguments.inputs.iter().zip(&made_from) {
         inputs.check_interfaces(path, &made_from)?;
     }
-    Ok((all_layers(crates), proved, ids))
+    Ok((all_layers(crates), proved, ids, selections))
+}
+
+/// The Web has no backend, so there a statement is about the target that `--target` names: see `mir_alone`.
+#[never_panics]
+fn stated_for(platform: Platform) -> &'static str {
+    if matches!(platform, Platform::Web) {
+        return platform.name();
+    }
+    STATED_FOR.name()
+}
+
+/// antt would take the theorem of a source chosen for another target, since it is given no target to compare.
+#[never_panics]
+fn check_chosen_for(path: &str, target: &str, stated: &str) -> Result<(), String> {
+    if target == stated {
+        return Ok(());
+    }
+    Err(format!(
+        "error: {path} is the theorem of a source chosen for `{target}`, and a verdict is about `{stated}`; prove that crate again with `--target {stated}`"
+    ))
 }
 
 /// For a program that calls foreign code.
@@ -622,7 +695,7 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
     panics_only_if { AnttMayPanic }
 {
     let (prover, known) = start(arguments)?;
-    let (theorems, proved, ids) = read_theorems(arguments, &known, pool)?;
+    let (theorems, proved, ids, selections) = read_theorems(arguments, &known, pool)?;
 
     let verdict = prover
         .check_assuming(theorems, &proved, arguments.crate_name, arguments.limits)
@@ -633,7 +706,23 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
         .map_err(without_sources)?;
     note_limits(verdict.limits())?;
     note_space(arguments.runtime())?;
-    crate::hosted::write_executable(arguments, &verdict, ids, &described, pool)
+    list_selections(arguments, &selections)?;
+    let written = crate::hosted::write_executable(arguments, &verdict, ids, &described, pool);
+    if written.is_err() {
+        disk::remove_old_lists(arguments.output)?;
+    }
+    written
+}
+
+/// The selection each theorem names, beside the verdict's file. A disagreement gets a note; a failed write refuses.
+#[never_panics]
+#[unconfined]
+fn list_selections(arguments: &Arguments<'_>, selections: &[StoredNames]) -> Result<(), String> {
+    let (list, notes) = selection::list_of(arguments, selections);
+    for note in notes {
+        disk::note(note)?;
+    }
+    disk::write(&disk::selections_beside(arguments.output), list.as_bytes())
 }
 
 /// This and the notes come before the executable, so that none is left without them.
@@ -785,6 +874,7 @@ fn logic_of(arguments: &Arguments<'_>, files: Vec<Files>) -> Result<Logic, Strin
 fn write_before<T: Encode + Drop>(
     known: &KnownLogic,
     path: &str,
+    first_line: Vec<u8>,
     mut inputs: Inputs,
     value: T,
     interface: &[u8],
@@ -798,7 +888,7 @@ fn write_before<T: Encode + Drop>(
         (inputs.into_stored(), value),
         IdVec::<(), u8>::from_vec(checksum),
     );
-    disk::write_with_tail(path, &stamped(known, &head), interface)
+    disk::write_with_tail(path, &stamped(known, first_line, &head), interface)
 }
 
 #[never_panics]
@@ -807,10 +897,11 @@ fn read_before<T: Encode + Drop>(
     arguments: &Arguments<'_>,
     known: &KnownLogic,
     path: &str,
+    target: Option<&str>,
 ) -> Result<(Inputs, T, StoredInterface), String> {
     let (head, length) = disk::read_before_tail(path)?;
     let ((stored, value), checksum): ((StoredInputs, T), IdVec<(), u8>) = decode(
-        known, path, &head,
+        known, path, &head, target,
     )?;
     let inputs = Inputs::from_stored(stored);
     inputs.check(path, arguments)?;
@@ -845,22 +936,22 @@ fn read_stored(stored: StoredInterface) -> Result<Interface, String> {
 }
 
 #[never_panics]
-fn stamped<T: Encode>(known: &KnownLogic, value: &T) -> [Vec<u8>; 2] {
-    [
-        header::new(Kind::Proof, Versions::none()),
-        known.stamp(&encoding::to_bytes(value)),
-    ]
+fn stamped<T: Encode>(known: &KnownLogic, first_line: Vec<u8>, value: &T) -> [Vec<u8>; 2] {
+    [first_line, known.stamp(&encoding::to_bytes(value))]
 }
 
+/// With a `target`, the file has to be made for that one.
 #[never_panics]
-#[unconfined]
-fn read<T: Encode>(known: &KnownLogic, path: &str) -> Result<T, String> {
-    decode(known, path, &disk::read(path)?)
-}
-
-#[never_panics]
-fn decode<T: Encode>(known: &KnownLogic, path: &str, file: &[u8]) -> Result<T, String> {
+fn decode<T: Encode>(
+    known: &KnownLogic,
+    path: &str,
+    file: &[u8],
+    target: Option<&str>,
+) -> Result<T, String> {
     let (_, stamped) = header::check(path, file, Kind::Proof)?;
+    if let Some(target) = target {
+        header::check_for_proof(path, header::made_for(file, Kind::Proof), target)?;
+    }
     let contents = match known.contents_of(stamped) {
         Ok(contents) => contents,
         Err(Lacks::Library) => return Err(format!("error: {path} wasn't made in this logic")),

@@ -60,6 +60,7 @@ pub fn line<'a>(
         .flag("async", signature.is_async())
         .flag("unsafe", is_unsafe(function))
         .flag("const", signature.is_const())
+        .flag("asm", signature.is_asm())
         .text("implementation", implementation_of(signature.implementation()))
         .text_or_null("extern", abi_of(function))
         .texts("marks", &marks_of(texts, text, item.attributes()))

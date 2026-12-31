@@ -74,6 +74,21 @@ pub fn forget(path: &str) {
     }
 }
 
+/// The paths that a read found no file at, in order. A new file at one of them may change what the step reads.
+#[partial]
+#[unconfined]
+pub fn missing() -> Vec<String> {
+    let mut paths = Vec::new();
+    if let Some(all) = &*READ.lock() {
+        for (path, seen) in all.iter() {
+            if matches!(seen, Ok(None)) {
+                paths.push(path.clone());
+            }
+        }
+    }
+    paths
+}
+
 /// What is another now than when it was read, or what two reads saw differently: the start of a message that goes
 /// on with "changed". Call it just before a step answers.
 ///

@@ -31,6 +31,8 @@ pub struct Selection<'a> {
     pub is_sliced: bool,
     /// Without it, an `asm fn` that needs AVX-512 keeps its reference.
     pub uses_avx512: bool,
+    /// Whether an `asm fn` is an error. Its bytes are x86-64 code.
+    pub refuses_assembly: bool,
     /// Whether the theorem is thrown away, so that what only it needs may be left out.
     pub is_trial: bool,
     /// The original paths of the trial's proof files, by source number, to serve instead of proving.

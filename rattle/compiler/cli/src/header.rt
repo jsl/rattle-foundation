@@ -3,8 +3,10 @@
 
 //! Refuses a file that another compiler wrote, or one of another kind.
 
+use crate::arguments::TARGETS;
 use crate::disk::damaged;
 use crate::source_hash::SOURCE_HASH;
+use base::{IdVec, Name};
 use file_header::Header;
 use link_versions::Versions;
 
@@ -31,19 +33,159 @@ impl Kind {
             Kind::Proof => "proof",
         }
     }
+
+    /// The word in the first line. An older reader of a file that says more than its kind takes it for one of another kind.
+    fn name_for(self, made: MadeFor) -> String {
+        let (name, target) = (self.name(), made.target);
+        match made.over {
+            None if is_default(target) => String::from(name),
+            None => format!("{name} for {target}"),
+            Some(other) => format!("{name} for {target} over {other}"),
+        }
+    }
+
+    /// What a file with this word was made for, or `None` for a file of another kind.
+    fn made_in(self, found: &[u8]) -> Option<MadeFor> {
+        if !matches!(self, Kind::Interface | Kind::CodegenInterface | Kind::Proof) {
+            return None;
+        }
+        for &(target, _) in TARGETS {
+            let mut made = MadeFor::target(target);
+            if self.name_for(made).as_bytes() == found {
+                return Some(made);
+            }
+            // The steps that write contracts take no interface over another target's, so none of their files says so.
+            if matches!(self, Kind::Proof) {
+                continue;
+            }
+            for &(other, _) in TARGETS {
+                made.over = Some(other);
+                if other != target && self.name_for(made).as_bytes() == found {
+                    return Some(made);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn is_default(target: &str) -> bool {
+    TARGETS.first().is_some_and(|it| it.0 == target)
+}
+
+/// What an interface was made for, by the names that `--target` takes. It is what the first line of the file says, and no more.
+#[derive(Clone, Copy)]
+pub struct MadeFor {
+    /// The one that decided the crate's own files and its `cfg`.
+    pub target: &'static str,
+    /// Another one that some interface below it was made for, so that this file may hold values of both.
+    pub over: Option<&'static str>,
+}
+
+impl MadeFor {
+    pub fn target(target: &'static str) -> MadeFor {
+        MadeFor { target, over: None }
+    }
+
+    /// It was made over this interface.
+    pub fn note(&mut self, below: MadeFor) {
+        self.note_target(below.target);
+        if let Some(other) = below.over {
+            self.note_target(other);
+        }
+    }
+
+    /// Of several it keeps the first in the table, so the order of the options makes no difference.
+    fn note_target(&mut self, found: &'static str) {
+        if found == self.target {
+            return;
+        }
+        self.over = match self.over {
+            Some(other) if is_before(other, found) => Some(other),
+            _ => Some(found),
+        };
+    }
+}
+
+fn is_before(one: &str, other: &str) -> bool {
+    for &(name, _) in TARGETS {
+        if name == one || name == other {
+            return name == one;
+        }
+    }
+    true
+}
+
+/// Of the compiler that runs, as each file that it writes has it.
+pub fn source_hash() -> &'static str {
+    std::str::from_utf8(SOURCE_HASH).unwrap_or("")
 }
 
 pub fn new(kind: Kind, versions: Versions) -> Vec<u8> {
+    with_word(kind.name(), versions)
+}
+
+/// Whether an interface was made with the crate's tests, and the conditions of its `cfg`.
+pub type MadeWith = (bool, IdVec<(), Name>);
+
+/// For an interface or a codegen interface, whose first line names the target that it was made for, unless that is the
+/// default, and another one that an interface below it was made for. After the versions it has what it was made with. The
+/// checksum at the end of the file covers neither. No step refuses a file for what it was made with, and
+/// [`check_for_proof`] does for the targets.
+pub fn of_interface(kind: Kind, made_for: MadeFor, made_with: &MadeWith, versions: Versions) -> Vec<u8> {
+    let mut file = with_word(&kind.name_for(made_for), versions);
+    // Its length comes first, as before the versions.
+    file_header::push_versions(&mut file, &encoding::to_bytes(made_with));
+    file
+}
+
+/// For a crate's contracts and the files beside them, whose first line names the target as an interface's does. A
+/// theorem's doesn't, since its `selection` has the name.
+pub fn of_contracts(target: &'static str) -> Vec<u8> {
+    with_word(&Kind::Proof.name_for(MadeFor::target(target)), Versions::none())
+}
+
+/// Of an interface that [`check`] has taken.
+pub fn made_with(file: &[u8]) -> Option<MadeWith> {
+    let (_, rest) = Header::split(file)?;
+    let (_, rest) = file_header::split_versions(rest)?;
+    encoding::from_bytes(file_header::split_versions(rest)?.0).ok()
+}
+
+/// Of a file that [`check`] has taken: an interface or contracts.
+pub fn made_for(file: &[u8], kind: Kind) -> MadeFor {
+    let found = Header::split(file).and_then(|(header, _)| kind.made_in(header.kind));
+    found.unwrap_or(MadeFor::target(""))
+}
+
+/// A crate's proof is about one target, and an interface that was made for another can have other items and constants. So
+/// can one that was made over such an interface.
+pub fn check_for_proof(path: &str, made: MadeFor, target: &str) -> Result<(), String> {
+    let made_for = made.target;
+    if made_for != target {
+        return Err(format!(
+            "error: {path} was made for `{made_for}`, and this proof is about `{target}`; make it again with `--target {target}`"
+        ));
+    }
+    match made.over {
+        None => Ok(()),
+        Some(other) => Err(format!(
+            "error: {path} was made for `{target}` over an interface for `{other}`, and this proof is about `{target}` alone; make it and the interfaces of the crates below it again with `--target {target}`"
+        )),
+    }
+}
+
+fn with_word(word: &str, versions: Versions) -> Vec<u8> {
     let header = Header {
         compiler: SOURCE_HASH,
-        kind: kind.name().as_bytes(),
+        kind: word.as_bytes(),
     };
     let mut file = header.to_bytes();
     file_header::push_versions(&mut file, &versions.into_bytes());
     file
 }
 
-/// Returns the file's versions, and what follows its header.
+/// Returns the file's versions, and what follows its header, which for an interface has what it was made with too.
 pub fn check<'a>(path: &str, file: &'a [u8], kind: Kind) -> Result<(Versions, &'a [u8]), String> {
     let Some((header, rest)) = Header::split(file) else {
         return Err(damaged(path));
@@ -53,11 +195,18 @@ pub fn check<'a>(path: &str, file: &'a [u8], kind: Kind) -> Result<(Versions, &'
             "error: {path} was written by another version of the compiler; build it again"
         ));
     }
-    if header.kind != kind.name().as_bytes() {
+    if header.kind != kind.name().as_bytes() && kind.made_in(header.kind).is_none() {
         return Err(wrong_kind(path, header.kind, kind));
     }
 
-    split_versions(rest).ok_or_else(|| damaged(path))
+    let (versions, rest) = split_versions(rest).ok_or_else(|| damaged(path))?;
+    if !matches!(kind, Kind::Interface | Kind::CodegenInterface) {
+        return Ok((versions, rest));
+    }
+    match file_header::split_versions(rest) {
+        Some((_, rest)) => Ok((versions, rest)),
+        None => Err(damaged(path)),
+    }
 }
 
 fn split_versions(bytes: &[u8]) -> Option<(Versions, &[u8])> {

@@ -1,0 +1,248 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lists SHA-256 hashes for tools: of the items of MIR, of the source files that a step read, and of the files that it
+//! read and wrote. `docs/CONTRACTS-JSON.md` has the format.
+//!
+//! No theorem holds one of these, so that a proof's file changes only when its result does. A hash names bytes and shows
+//! nothing about them.
+
+use crate::contract_list::json::Object;
+use crate::sources::Sources;
+use crate::testing::hexadecimal;
+use base::ItemId;
+use cli::arguments::{Arguments, Step};
+use cli::{disk, header, steps};
+use codegen::Unit;
+use driver::Session;
+use mir_hash::{HashedItem, Hashes};
+use pool::Pool;
+use prover::{Layers, Verdict};
+use std::collections::HashSet;
+use types::ItemKind;
+
+/// Does the `mir` step too. The list is written last, so that it is never there without the MIR that it names; `run`
+/// has removed an earlier one.
+#[never_panics]
+#[unconfined]
+pub fn mir(arguments: &Arguments<'_>, path: &str, pool: &Pool) -> Result<(), String> {
+    let (session, mir) = steps::check_mir(arguments, pool)?;
+    let list = list_of(arguments, &session, &mir.0);
+    steps::write_mir(arguments, session, mir)?;
+    disk::write(path, list.as_bytes())
+}
+
+#[never_panics]
+fn list_of(arguments: &Arguments<'_>, session: &Session, unit: &Unit) -> String {
+    let hashes = Hashes::of(std::slice::from_ref(unit));
+    let main = ItemId::root(arguments.crate_name).child("main");
+
+    let (mut out, mut entry, mut asm_functions) = (String::new(), None, Vec::new());
+    for it in hashes.items() {
+        let id = format!("{:016x}", it.id.to_bits());
+        out.push_str(&line_of(it));
+        out.push('\n');
+        if it.id == main {
+            entry = Some(id);
+        }
+        if is_asm(session, it.id) {
+            asm_functions.push(String::from(it.name.as_str()));
+        }
+    }
+
+    let under = Object::new()
+        .text("target", session.platform().name())
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        .end();
+    out.push_str(
+        &Object::line("mir")
+            .text("crate", arguments.crate_name)
+            .number("items", hashes.items().len())
+            .text("hash", &hexadecimal(&hashes.whole()))
+            .text_or_null("entry", entry.as_deref())
+            .texts("asm_functions", &asm_functions)
+            .json("under", &under)
+            .text("compiler", header::source_hash())
+            .end(),
+    );
+    out.push('\n');
+    out
+}
+
+#[never_panics]
+fn line_of(it: &HashedItem) -> String {
+    Object::line("mir-item")
+        .text("id", &format!("{:016x}", it.id.to_bits()))
+        .text("path", it.name.as_str())
+        .text("kind", it.kind.as_str())
+        .text("hash", &hexadecimal(&it.hash))
+        .end()
+}
+
+/// The keys `bytes` and `sha256`.
+#[never_panics]
+fn named(object: Object, bytes: &[u8]) -> Object {
+    object.number("bytes", bytes.len()).text("sha256", &hexadecimal(&pe_hash::hash(bytes)))
+}
+
+/// A line for each file of the crate, and for each that these include, of its bytes as this session read them.
+#[never_panics]
+pub fn of_sources(session: &Session) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (position, module) in session.modules().iter().enumerate() {
+        if !session.is_declared(position) {
+            continue;
+        }
+        add(&mut lines, "module", module.path(), &module.bytes_as_read());
+        for (path, bytes) in &module.included_files() {
+            add(&mut lines, "included", *path, *bytes);
+        }
+    }
+    lines
+}
+
+/// Two modules can include one file.
+#[never_panics]
+fn add(lines: &mut Vec<String>, kind: &str, path: &str, bytes: &[u8]) {
+    let line = named(Object::line("source").text("kind", kind).text("path", path), bytes).end();
+    if !lines.contains(&line) {
+        lines.push(line);
+    }
+}
+
+/// What a theorem's own step read: the sources, its files of AnTT, and the MIR that it goes on to prove things about.
+#[never_panics]
+pub fn of_theorem(session: &Session, mir: &Unit, sources: &Sources<'_>) -> Vec<String> {
+    let mut lines = of_sources(session);
+    for (path, text) in sources.antt_files() {
+        add(&mut lines, "antt", path, text.as_bytes());
+    }
+    add_items(&mut lines, &Hashes::of(std::slice::from_ref(mir)));
+    lines
+}
+
+/// Those of the crate's items that its theorem is not about, and the options that can leave one out. The step passes with
+/// them, and a verdict refuses a program that needs one.
+#[never_panics]
+pub fn left_out(arguments: &Arguments<'_>, mir: &Unit, theorem: &Layers) -> String {
+    let (lower, upper) = theorem;
+    let mut proved = HashSet::new();
+    for layer in lower.as_slice().iter().chain(std::slice::from_ref(upper)) {
+        for id in layer.mir().ids() {
+            proved.insert(id);
+        }
+    }
+    let (mut functions, mut declarations) = (Vec::new(), Vec::new());
+    for it in mir.functions() {
+        if !proved.contains(&it.id()) {
+            functions.push(String::from(it.name().as_str()));
+        }
+    }
+    for it in mir.declarations() {
+        if !proved.contains(&it.id()) {
+            declarations.push(String::from(it.name().as_str()));
+        }
+    }
+    Object::line("left-out")
+        .texts("functions", &functions)
+        .texts("declarations", &declarations)
+        .texts("only", &owned(&arguments.only))
+        .texts("unproved_modules", &owned(&arguments.unproved_modules))
+        .end()
+}
+
+#[never_panics]
+fn owned(words: &[&str]) -> Vec<String> {
+    let mut all = Vec::new();
+    for word in words {
+        all.push(String::from(*word));
+    }
+    all
+}
+
+/// The items that a verdict holds, which are a part of each crate's. For an `asm fn` that is a stub, and not what `mir` writes.
+#[never_panics]
+pub fn of_program(verdict: &Verdict) -> Vec<String> {
+    let mut lines = Vec::new();
+    add_items(&mut lines, &Hashes::of(verdict.crates()));
+    lines
+}
+
+#[never_panics]
+fn add_items(lines: &mut Vec<String>, hashes: &Hashes) {
+    for it in hashes.items() {
+        lines.push(line_of(it));
+    }
+    lines.push(
+        Object::line("mir-items")
+            .number("items", hashes.items().len())
+            .text("hash", &hexadecimal(&hashes.whole()))
+            .end(),
+    );
+}
+
+/// Of each file that the step was given, before the list of what it wrote.
+#[never_panics]
+#[unconfined]
+pub fn of_files(arguments: &Arguments<'_>, reason: &str, mut lines: Vec<String>) -> Result<(), String> {
+    if arguments.hash_output.is_none() {
+        return Ok(());
+    }
+    for path in &arguments.inputs {
+        lines.push(named(Object::line("read").text("path", *path), &bytes_of(*path)?).end());
+    }
+    write_beside(arguments, reason, lines)
+}
+
+/// For a step that finds nothing to prove: its output is an empty file, and the list of hashes, if it was asked for one,
+/// has only its last line.
+#[never_panics]
+#[unconfined]
+pub fn write_nothing(arguments: &Arguments<'_>) -> Result<(), String> {
+    disk::write(arguments.output, &[])?;
+    let reason = match arguments.step {
+        Step::Mir => "mir",
+        Step::Typing => "typing",
+        Step::Verdict => "verdict",
+        _ => "theorem",
+    };
+    write_beside(arguments, reason, Vec::new())
+}
+
+/// Writes the lines and a last one, which names the output that they are about.
+#[never_panics]
+#[unconfined]
+pub fn write_beside(arguments: &Arguments<'_>, reason: &str, lines: Vec<String>) -> Result<(), String> {
+    let Some(path) = arguments.hash_output else {
+        return Ok(());
+    };
+    let output = named(Object::new(), &bytes_of(arguments.output)?).end();
+    let mut out = String::new();
+    for line in &lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(
+        &Object::line(reason)
+            .text("crate", arguments.crate_name)
+            .number("lines", lines.len())
+            .json("output", &output)
+            .text("compiler", header::source_hash())
+            .end(),
+    );
+    out.push('\n');
+    disk::write(path, out.as_bytes())
+}
+
+/// Not `disk::read`, which keeps what it reads: a theorem can have a gigabyte.
+#[never_panics]
+#[unconfined]
+fn bytes_of(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| disk::cannot("read", path, &error))
+}
+
+/// MIR has the body of an `asm fn` as it is written, and nothing there says that other code runs.
+#[never_panics]
+fn is_asm(session: &Session, id: ItemId) -> bool {
+    matches!(session.items().find(id), Some(item) if matches!(item.kind(), ItemKind::Function(it) if it.is_asm()))
+}

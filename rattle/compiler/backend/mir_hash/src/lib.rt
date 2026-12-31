@@ -1,0 +1,92 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Names checked MIR by its SHA-256: each item, and then all of them.
+//!
+//! Equal hashes mean the same bytes of MIR, as one compiler writes them. They don't mean the same source, the same
+//! contracts or the same machine code. MIR has the written body of an `asm fn` and not its code, and it doesn't say
+//! which function runs first, how deeply types may nest or which target it is for. Who compares two hashes has to
+//! compare those too.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+#![total(derives)]
+#![never_panics]
+
+use base::{ItemId, Name};
+use codegen::{Named, Unit};
+use encoding::Encode;
+
+/// Each hash starts with one of these, so that no item has the hash of a list.
+const ITEM: &[u8] = b"rattle mir item\n";
+
+const ITEMS: &[u8] = b"rattle mir items\n";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Function,
+    Declaration,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Function => "function",
+            Kind::Declaration => "declaration",
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct HashedItem {
+    pub id: ItemId,
+    pub name: Name,
+    pub kind: Kind,
+    /// The SHA-256 of [`ITEM`], the kind on a line, and the item as a file of MIR has it.
+    pub hash: Vec<u8>,
+}
+
+/// The items of a crate or a program, by id.
+#[derive(Drop)]
+pub struct Hashes {
+    items: Vec<HashedItem>,
+}
+
+impl Hashes {
+    /// The order of the units and of their items makes no difference.
+    pub fn of(units: &[Unit]) -> Self {
+        let mut items = Vec::new();
+        for unit in units {
+            for it in unit.functions() {
+                items.push(hashed(Kind::Function, it));
+            }
+            for it in unit.declarations() {
+                items.push(hashed(Kind::Declaration, it));
+            }
+        }
+        // Two items have one id only if their paths collide.
+        items.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.hash.cmp(&b.hash)));
+        Hashes { items }
+    }
+
+    pub fn items(&self) -> &[HashedItem] {
+        &self.items
+    }
+
+    /// The SHA-256 of [`ITEMS`], how many there are as 8 little-endian bytes, and the hash of each.
+    pub fn whole(&self) -> Vec<u8> {
+        let mut bytes = Vec::from(ITEMS);
+        bytes.extend_from_slice(&(self.items.len() as u64).to_le_bytes());
+        for it in &self.items {
+            bytes.extend_from_slice(&it.hash);
+        }
+        pe_hash::hash(&bytes)
+    }
+}
+
+fn hashed<T: Encode>(kind: Kind, item: &Named<T>) -> HashedItem {
+    let mut bytes = Vec::from(ITEM);
+    bytes.extend_from_slice(kind.as_str().as_bytes());
+    bytes.push(b'\n');
+    bytes.extend_from_slice(&encoding::to_payload(item));
+    HashedItem { id: item.id(), name: item.name().clone(), kind, hash: pe_hash::hash(&bytes) }
+}

@@ -1,0 +1,27 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tests:defs.bzl", "theorem_test")
+
+rattle_library(
+    name = "mir_hash",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:backend_logic",
+    deps = [
+        "//compiler/backend/codegen",
+        "//compiler/backend/pe/pe_hash",
+        "//compiler/base",
+        "//compiler/encoding",
+        "//compiler/lemmas/goals:goal_lemmas",
+        "//library/std",
+    ],
+)
+
+theorem_test(
+    name = "mir_hash_test",
+    tags = ["manual"],
+    size = "small",
+    crate = ":mir_hash",
+)

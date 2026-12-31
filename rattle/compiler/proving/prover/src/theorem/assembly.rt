@@ -112,6 +112,11 @@ impl Assembly {
     }
 
     #[never_panics]
+    pub fn first_location(&self) -> Option<Location> {
+        self.functions.first().map(|it| it.location)
+    }
+
+    #[never_panics]
     pub fn linked(&self) -> &[ItemId] {
         &self.linked
     }

@@ -73,7 +73,7 @@ The theorem also depends on:
 
 The theorem names only the contracts that the crate exports. Any other is stated by its function's goal, `GoalOf` in `generated/src/Linking.antt`, and by what `ranked` in `glue/src/Linking.antt` makes of the goal's proof.
 
-The compiler refuses any other text of the logic, so editing it rebuilds the compiler. The exceptions are `checker`, `reordering`, `linux/descriptors`, `linux/host` and AnTT's `text`, which a build may replace, along with what a spec cites from them. `//bazel:stated_logic` has the list.
+The compiler refuses any other text of the logic, so editing it rebuilds the compiler. The exceptions are `checker`, `reordering`, `linux/descriptors`, `linux/host`, `web/host` and AnTT's `text`, which a build may replace, along with what a spec cites from them. `//bazel:stated_logic` has the list.
 
 Adequacy ties the triple to the machine through `main`, and through each call whose every row gives a total row's precondition (`contracts/src/Returning.antt`), or that of a row within a limit (`contracts/src/Limits.antt`).
 
@@ -212,6 +212,7 @@ Each of these is argued, not tried.
 - The global view orders some accesses that would otherwise race, such as `SeqCst` updates of different sizes. So a backend can't drop an unused `SeqCst` access, or assume that C++'s mappings hold on other processors.
 - `linux/calls` is the table of system calls that the backend's theorem shares. `linux/signatures` repeats it for crates, and the link checks that copy. `linux/generate.sh` writes the copies. The rows come from `linux/table`, which the build takes from the model of x86-64 and Linux. `linux/host/src/Host.antt` is trusted.
 - `linux/inputs` has the three statics that hold a program's arguments and environment. It is trusted. The link takes any loader, and `linux/host/src/Loading.antt` shows what it needs of this one.
+- `web/host` is a draft of a host for a WebAssembly module: the target `wasm64`, facts 0 to 3 of `descriptions/src/Linking/HostFacts.antt`, and no system calls. A verdict about MIR alone uses it. No machine model stands behind it.
 - `linux/descriptors` says which numbers the kernel may give as descriptors. No verdict assumes that, and the compiler's theorem proves it. With it and `reordering`, which lists its limits, a claim says which file each call reached.
 - Most tests' platform is a toy Linux. It is trusted, and isn't checked against Linux. `Io/Connections` needs it to give new descriptors from 3 up, which Linux's `open` doesn't if standard input is closed.
 - A claim sees only the calls that the program makes, and not what they do outside it:

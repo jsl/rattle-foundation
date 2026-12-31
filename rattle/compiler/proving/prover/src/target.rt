@@ -8,6 +8,7 @@ ghost { from Rattle.prover.specs.Verdict use for_the_build };
 
 use crate::contracts::owed::is_declaration;
 use crate::headers::crate_attribute;
+use crate::verdict::staged::staged;
 use crate::{Crate, Error};
 use antt::{Location, Module, Signature, SubtermsMut, Term};
 use base::{ItemPath, Name};
@@ -25,6 +26,90 @@ const IN_A_FILE: &str =
 #[never_panics]
 pub fn are_listed(source: &Crate<'_>) -> bool {
     matches!(source.file(0), Some(root) if crate_attribute(root.parsed().file(), "targets").is_some())
+}
+
+/// Which of the logic's targets a library's `typing` and a program's verdict are about. What a `typing` proves of the
+/// types is about that one alone.
+#[derive(Clone, Copy)]
+pub enum SemanticTarget {
+    X64,
+    /// A draft. Its host is a draft too, in `logic/web/host`, and there is no machine model. So its verdict is about MIR
+    /// alone: see `verdict/mir_alone.rt`.
+    Wasm64,
+}
+
+impl SemanticTarget {
+    #[never_panics]
+    pub(crate) fn quoted(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLanguage", "Target", "x86_64"),
+            SemanticTarget::Wasm64 => cite("RattleLanguage", "Target", "wasm64"),
+        }
+    }
+
+    /// Like [`for_the_build`].
+    #[never_panics]
+    pub(crate) fn given_to(self, term: Term) -> Term {
+        let instance = cite("RattleGlue", "Linking", "targeting").apply(self.quoted());
+        Term::LetInstance(Box::new(instance), Box::new(term))
+    }
+
+    /// Like [`all_for_the_build`].
+    #[never_panics]
+    pub(crate) fn given_to_all(self, module: &mut Module) {
+        for mut it in module.take_definitions() {
+            it.ty = self.given_to(replace(&mut it.ty, Term::Number(0)));
+            it.body = self.given_to(replace(&mut it.body, Term::Number(0)));
+            module.add(it);
+        }
+    }
+
+    /// The system calls that a statement about this target names. The Web's answers `none` to every name.
+    #[never_panics]
+    pub(crate) fn system_calls(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLinux", "SystemCalls", "linux_calls"),
+            SemanticTarget::Wasm64 => Term::lambda("_", quote::none()),
+        }
+    }
+
+    /// The loader that a statement about this target names. The Web's gives a program no statics and no input.
+    #[never_panics]
+    pub(crate) fn loader(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLinuxInputs", "Inputs", "linux_loader"),
+            SemanticTarget::Wasm64 => {
+                Term::project(Term::project(self.known_loader(), "launcher"), "loader")
+            }
+        }
+    }
+
+    /// What the link knows of that loader.
+    #[never_panics]
+    pub(crate) fn known_loader(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLinuxHost", "Loading", "known_linux_loader"),
+            SemanticTarget::Wasm64 => staged("Launching", "no_loader"),
+        }
+    }
+
+    /// The host that programs link with, given the limits.
+    #[never_panics]
+    pub(crate) fn host(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLinuxHost", "Host", "linux_host"),
+            SemanticTarget::Wasm64 => cite("RattleWebHost", "Host", "web_host"),
+        }
+    }
+
+    /// The facts that this host gives, with their proofs, given the limits.
+    #[never_panics]
+    pub(crate) fn known_host(self) -> Term {
+        match self {
+            SemanticTarget::X64 => cite("RattleLinuxHost", "Proofs", "known_linux"),
+            SemanticTarget::Wasm64 => cite("RattleWebHost", "Proofs", "known_web"),
+        }
+    }
 }
 
 /// The term may have no `Term::Local`, since this adds a binder around it.

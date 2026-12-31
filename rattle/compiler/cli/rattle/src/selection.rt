@@ -1,0 +1,293 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Names what a step chose of a crate: its target, conditions, options, files and interfaces. `docs/CONTRACTS-JSON.md`
+//! has the format.
+//!
+//! A theorem carries it beside what antt checks, and a verdict repeats it. No proof covers it, and it holds nothing of
+//! what is in the sources: this text adds one reason for a proof's file to change, a change of one of these names, and
+//! no other. Only its target decides anything: `typing` and `verdict` refuse a theorem that names another than theirs.
+
+use crate::contract_list::json::{Object, quoted};
+use crate::contract_list::places::Texts;
+use base::{IdVec, Name};
+use cli::arguments::{Arguments, has_name};
+use cli::disk::Summed;
+use cli::header;
+use driver::{Session, Tests};
+use encoding::SharedBytes;
+use std::collections::BTreeMap;
+
+/// By crate, in the order of the options.
+type Checksums = IdVec<(), (Name, u64)>;
+
+/// The text, the target that it names, and the checksums that it has of the interfaces and the codegen interfaces.
+pub type StoredSelection = ((SharedBytes, Name), (Checksums, Checksums));
+
+/// The line `gives` of a theorem, its crate, and its checksums: none, the interface's, or that and the codegen interface's.
+pub type StoredGives = ((SharedBytes, Name), IdVec<(), u64>);
+
+/// What a theorem names of its own step: what that read, and what other crates should have read of this one.
+pub type StoredNames = (StoredSelection, StoredGives);
+
+/// The parts that the list of contracts has on its first line too. They come from the session that read the crate, and
+/// are not worked out again from the options.
+#[derive(Drop)]
+pub struct Read {
+    pub target: &'static str,
+    pub has_tests: bool,
+    pub conditions: Vec<String>,
+    /// Each as an object.
+    pub files: Vec<String>,
+}
+
+#[never_panics]
+pub fn read_by(session: &Session, texts: &Texts<'_>) -> Read {
+    let configuration = session.configuration();
+    let mut files = Vec::new();
+    for text in texts.all() {
+        if let Some((path, module)) = text.file() {
+            files.push(Object::new().text("path", path).text_or_null("module", module).end());
+        }
+    }
+    Read {
+        target: session.platform().name(),
+        has_tests: configuration.tests == Tests::Kept,
+        conditions: configuration.settings(),
+        files,
+    }
+}
+
+/// Call this before the session gives its definitions away. `summed` is what came with the session.
+#[never_panics]
+pub fn new(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>, summed: &[Summed]) -> StoredSelection {
+    let read = read_by(session, texts);
+    let mut left_out = Vec::new();
+    for (position, module) in session.modules().iter().enumerate() {
+        if module.is_left_out() && session.is_declared(position) {
+            left_out.push(String::from(module.path()));
+        }
+    }
+
+    let (mut interfaces, mut codegen_interfaces) = (Checksums::new(), Checksums::new());
+    let (mut shown, mut codegen_shown) = (Vec::new(), Vec::new());
+    for (position, it) in summed.iter().enumerate() {
+        let (list, texts) = if position < arguments.interfaces.len() {
+            (&mut interfaces, &mut shown)
+        } else {
+            (&mut codegen_interfaces, &mut codegen_shown)
+        };
+        list.push((it.krate.clone(), it.of_contents));
+        texts.push(listed(it));
+    }
+
+    let text = Object::line("selection")
+        .text("crate", arguments.crate_name)
+        .text("target", read.target)
+        .flag("tests", read.has_tests)
+        .texts("cfg", &read.conditions)
+        .list("files", &read.files)
+        .texts("left_out", &left_out)
+        .json("options", &options_of(arguments, session))
+        .list("interfaces", &shown)
+        .list("codegen_interfaces", &codegen_shown)
+        .end();
+    (
+        (SharedBytes::from_vec(text.into_bytes()), Name::new(read.target)),
+        (interfaces, codegen_interfaces),
+    )
+}
+
+/// Those that change what the crate means, and that `cfg` can't ask for. An `--env` has only its name here, since its
+/// value may be a secret.
+#[never_panics]
+fn options_of(arguments: &Arguments<'_>, session: &Session) -> String {
+    let configuration = session.configuration();
+    let mut names = Vec::new();
+    for (name, _) in &configuration.variables {
+        names.push(name.clone());
+    }
+    names.sort();
+    names.dedup();
+    Object::new()
+        .number("edition", configuration.edition as usize)
+        .texts("env", &names)
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        // The one limit on work that can change a statement without a word.
+        .number("max_implied_bounds", arguments.effort().max_implied_bounds)
+        .flag("checks", configuration.has_checks)
+        .flag("lossy_casts", configuration.has_lossy_casts)
+        .flag("library", has_name(&arguments.library_crates, arguments.crate_name))
+        .end()
+}
+
+#[never_panics]
+fn listed(it: &Summed) -> String {
+    about(Object::new(), it).end()
+}
+
+/// What the file of an interface says of itself.
+#[never_panics]
+pub fn about(object: Object, it: &Summed) -> Object {
+    let (has_tests, conditions) = &it.made_with;
+    object
+        .text("crate", it.krate.as_str())
+        .text("target", it.made_for.target)
+        .text_or_null("over", it.made_for.over)
+        .flag("tests", *has_tests)
+        .texts("cfg", &names_in(conditions))
+        .text("checksum", &sum_text(it.of_contents))
+}
+
+#[never_panics]
+pub fn names_in(all: &IdVec<(), Name>) -> Vec<String> {
+    let mut texts = Vec::new();
+    for it in all.as_slice() {
+        texts.push(String::from(it.as_str()));
+    }
+    texts
+}
+
+#[never_panics]
+pub fn sum_text(sum: u64) -> String {
+    format!("{sum:016x}")
+}
+
+/// Of the source that a theorem is about.
+#[never_panics]
+pub fn target_of(names: &StoredNames) -> &str {
+    names.0.0.1.as_str()
+}
+
+#[never_panics]
+pub fn text_of(selection: &StoredSelection) -> String {
+    as_text(&selection.0.0)
+}
+
+#[never_panics]
+fn as_text(bytes: &SharedBytes) -> String {
+    String::from(std::str::from_utf8(bytes.as_slice()).unwrap_or(""))
+}
+
+/// The checksums of the interface and the codegen interface that the theorem's own source gives. The list of contracts
+/// has no such line, since it makes neither, so `selection` can stay the same text in both. Unlike that text, this one
+/// also changes with what another crate can see of the source.
+#[never_panics]
+pub fn gives(crate_name: &str, given: Option<(u64, Option<u64>)>) -> StoredGives {
+    let mut sums = IdVec::new();
+    if let Some((types, code)) = given {
+        sums.push(types);
+        if let Some(code) = code {
+            sums.push(code);
+        }
+    }
+    let text = Object::line("gives")
+        .text("crate", crate_name)
+        .json_or_null("interface", sum_at(&sums, 0))
+        .json_or_null("codegen_interface", sum_at(&sums, 1))
+        .end();
+    ((SharedBytes::from_vec(text.into_bytes()), Name::new(crate_name)), sums)
+}
+
+#[never_panics]
+fn sum_at(sums: &IdVec<(), u64>, position: usize) -> Option<String> {
+    sums.as_slice().get(position).map(|sum| quoted(&sum_text(*sum)))
+}
+
+/// What the loader looked at and `selection` leaves out: files that are no part of the crate, and paths that had no
+/// file. An edit that changes no result can change these, such as a comment that names an `include_str!`, so they are
+/// in no theorem.
+#[never_panics]
+pub fn looked_at(arguments: &Arguments<'_>, session: &Session, absent: &[String]) -> String {
+    let mut others = Vec::new();
+    for (position, module) in session.modules().iter().enumerate() {
+        if !session.is_declared(position) {
+            others.push(String::from(module.path()));
+        }
+    }
+    Object::line("looked-at")
+        .text("crate", arguments.crate_name)
+        .texts("other_files", &others)
+        .texts("absent", absent)
+        .end()
+}
+
+/// The verdict's own line, those of its theorems as they are, and what to tell the user of them.
+#[never_panics]
+pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, Vec<&'static str>) {
+    let mut notes = Vec::new();
+    let (mut interfaces, mut codegen_interfaces) = (Vec::new(), Vec::new());
+    let (mut gives, mut given) = (Vec::new(), BTreeMap::new());
+    for ((_, (types, code)), ((text, krate), sums)) in theorems {
+        gives.push(as_text(text));
+        given.insert(krate.as_str(), sums);
+        interfaces.push(types);
+        codegen_interfaces.push(code);
+    }
+    let do_agree = agree(&interfaces) && agree(&codegen_interfaces);
+    if !do_agree {
+        notes.push("two theorems of this verdict read different interfaces of one crate");
+    }
+    let owners_agree = agree_with_owners(&interfaces, &codegen_interfaces, &given);
+    if matches!(owners_agree, Some(false)) {
+        notes.push("a theorem of this verdict read another interface of a crate than the crate's own theorem gives");
+    }
+
+    let mut out = Object::line("verdict")
+        .text("crate", arguments.crate_name)
+        .text("written_for", arguments.platform.name())
+        .number("max_type_depth", arguments.limits.max_type_depth() as usize)
+        .json("compiler", &quoted(header::source_hash()))
+        .number("theorems", theorems.len())
+        // A verdict refuses theorems that name another target than its own.
+        .flag("one_target", true)
+        .flag("dependents_agree", do_agree)
+        .json_or_null("owners_agree", owners_agree.map(|it| String::from(if it { "true" } else { "false" })))
+        .list("gives", &gives)
+        .end();
+    out.push('\n');
+    for (it, _) in theorems {
+        out.push_str(&text_of(it));
+        out.push('\n');
+    }
+    (out, notes)
+}
+
+/// Whether all that read an interface of one crate read the same. It doesn't say that the crate's own theorem is about
+/// what that interface was made from.
+#[never_panics]
+fn agree(all: &[&Checksums]) -> bool {
+    let mut first: BTreeMap<&str, u64> = BTreeMap::new();
+    for sums in all {
+        for (krate, sum) in sums.as_slice() {
+            match first.insert(krate.as_str(), *sum) {
+                Some(earlier) if earlier != *sum => return false,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+/// Whether each interface that a theorem read is the one that its crate's own theorem gives. There is no answer if none
+/// differs and a crate's theorem doesn't name one of them.
+#[never_panics]
+fn agree_with_owners(
+    interfaces: &[&Checksums],
+    codegen_interfaces: &[&Checksums],
+    given: &BTreeMap<&str, &IdVec<(), u64>>,
+) -> Option<bool> {
+    let mut knows_all = true;
+    for (position, lists) in [interfaces, codegen_interfaces].into_iter().enumerate() {
+        for sums in lists {
+            for (krate, sum) in sums.as_slice() {
+                match given.get(krate.as_str()).and_then(|own| own.as_slice().get(position)) {
+                    Some(own) if own != sum => return Some(false),
+                    Some(_) => {}
+                    None => knows_all = false,
+                }
+            }
+        }
+    }
+    if knows_all { Some(true) } else { None }
+}

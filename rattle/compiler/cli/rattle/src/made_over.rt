@@ -1,0 +1,72 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lists the interfaces that an interface was made over, in the file `OUTPUT.made-over` beside it.
+//! `docs/CONTRACTS-JSON.md` has the format.
+//!
+//! No step reads that file, and no interface has a word of it but `over`. An interface that held it would change with each
+//! one below it, and a build that compares files would make again whatever reads it.
+
+use crate::contract_list::json::Object;
+use crate::selection::{about, names_in, sum_text};
+use cli::arguments::{Arguments, Step};
+use cli::disk::Summed;
+use cli::steps::{self, Made};
+use cli::{disk, header};
+use pool::Pool;
+
+/// Does the step too. The list is written last, so that it is never there without the files that it is about;
+/// `disk::remove_old_output` has removed an earlier one.
+#[never_panics]
+#[unconfined]
+pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let made = match arguments.step {
+        Step::CodegenInterface => steps::codegen_interface(arguments, pool)?,
+        _ => steps::interface(arguments, pool)?,
+    };
+    disk::write(&disk::made_over_beside(arguments.output), list_of(arguments, &made).as_bytes())
+}
+
+/// Each part is sorted by the crate's name, so that the order of the options makes no difference.
+#[never_panics]
+fn list_of(arguments: &Arguments<'_>, made: &Made) -> String {
+    let (mut types, mut code) = (Vec::new(), Vec::new());
+    for (position, it) in made.below.iter().enumerate() {
+        if position < arguments.interfaces.len() {
+            types.push(line_of("interface", it));
+        } else {
+            code.push(line_of("codegen-interface", it));
+        }
+    }
+    types.sort();
+    code.sort();
+
+    let mut out = String::new();
+    for (_, line) in types.iter().chain(&code) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    let (has_tests, conditions) = &made.made_with;
+    out.push_str(
+        &Object::line("made")
+            .text("crate", arguments.crate_name)
+            .text("target", made.made_for.target)
+            .text_or_null("over", made.made_for.over)
+            .flag("tests", *has_tests)
+            .texts("cfg", &names_in(conditions))
+            .text_or_null("interface", made.interface.map(sum_text).as_deref())
+            .text_or_null("codegen_interface", made.codegen_interface.map(sum_text).as_deref())
+            .number("lines", made.below.len())
+            .text("compiler", header::source_hash())
+            .end(),
+    );
+    out.push('\n');
+    out
+}
+
+/// The crate's name, to sort by, and the line.
+#[never_panics]
+fn line_of(kind: &str, it: &Summed) -> (String, String) {
+    let line = about(Object::line("made-over").text("kind", kind), it).end();
+    (String::from(it.krate.as_str()), line)
+}
