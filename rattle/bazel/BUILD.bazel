@@ -115,6 +115,14 @@ logic(
     visibility = ["//visibility:public"],
 )
 
+# The same for WebAssembly, whose host is a draft. Its verdict is about MIR alone.
+logic(
+    name = "web_logic",
+    base = ":logic",
+    libraries = {"//logic/web/host": "RattleWebHost"},
+    visibility = ["//visibility:public"],
+)
+
 checked_logic(
     name = "checked_logic",
     logic = ":logic",
@@ -125,6 +133,13 @@ checked_logic(
     name = "checked_linux_logic",
     base = ":checked_logic",
     logic = ":linux_logic",
+    visibility = ["//visibility:public"],
+)
+
+checked_logic(
+    name = "checked_web_logic",
+    base = ":checked_logic",
+    logic = ":web_logic",
     visibility = ["//visibility:public"],
 )
 

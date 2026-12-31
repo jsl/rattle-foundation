@@ -1,0 +1,129 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which facts of the host each crate's theorem asks for, by the numbers of `HostFacts.antt`. antt reads them off the
+//! theorem's own imports and compares them with what the caller says.
+
+ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
+
+use super::staged::{self, program_path};
+use super::add_interfaces;
+use crate::instances::find_added;
+use crate::layers::stack;
+use crate::link::slices::{add_slices, cut_to_slices};
+use crate::{Error, Prover, SemanticTarget, Theorem};
+use antt::{Location, Module, StoredInterface, Term};
+use base::{ItemPath, Name, Span};
+use goals::linking;
+use quote::cite;
+use statements::list;
+
+/// A fact of the host, by its number, or by the name of the system call that it is about.
+#[derive(Clone, Drop)]
+pub enum HostFact {
+    Numbered(u64),
+    Call(Name),
+}
+
+impl HostFact {
+    #[never_panics]
+    pub fn text(&self) -> String {
+        match self {
+            HostFact::Numbered(number) => format!("{number}"),
+            HostFact::Call(name) => String::from(name.as_str()),
+        }
+    }
+
+    #[never_panics]
+    fn quoted(&self) -> Term {
+        match self {
+            HostFact::Numbered(number) => Term::Number(*number),
+            HostFact::Call(name) => {
+                let mut codes = Vec::new();
+                for code in name.as_str().chars() {
+                    codes.push(Term::Number(code as u64));
+                }
+                let text = cite("RattleGenerated", "Terms", "string_of").apply(list(codes));
+                host_facts("fact_for_call").apply(text)
+            }
+        }
+    }
+}
+
+impl Prover {
+    /// Each theorem comes after those of its crate's dependencies. A library's is taken whole, unless `cuts`, which cuts it
+    /// down to what the other crates need, as a verdict does. `said` has crates with the facts that they ask for. The answer is the names of the logic's axioms that the proofs may use.
+    pub fn check_host_facts(
+        &self,
+        mut theorems: Vec<Theorem>,
+        cuts: bool,
+        proved: &[StoredInterface],
+        target: SemanticTarget,
+        said: &[(&str, Vec<HostFact>)],
+    ) -> Result<Vec<String>, Vec<Error>>
+        panics_only_if { AnttMayPanic }
+    {
+        if cuts {
+            cut_to_slices(&mut theorems);
+        }
+        let stacked = stack(&theorems)?;
+        let added = find_added(&stacked).map_err(|error| vec![error])?;
+        let mut project = self.project();
+        add_interfaces(&mut project, proved);
+        add_slices(&mut project, &theorems, &added, &stacked);
+
+        let mut program = Module::new();
+        program.take_level();
+        staged::define_crates(&mut program, &theorems, added);
+        let mut number = 0;
+        for (krate, facts) in said {
+            let Some(theorem) = theorems.iter().find(|it| it.krate.as_str() == *krate) else {
+                return Err(vec![Error::NoTheorem(Name::new(krate))]);
+            };
+            let linked = Term::global(&program_path(), &format!("{}-crate", theorem.place().name()));
+            // Like what it is compared with, this is in order and has each fact once.
+            let mut numbers = list(Vec::new());
+            for fact in facts {
+                numbers = host_facts("in_order").apply(fact.quoted()).apply(numbers);
+            }
+            let statement = cite("std", "Path", "◌≡◌")
+                .apply(host_facts("facts_asked").apply(Term::project(linked, "imports")))
+                .apply(numbers);
+            program.define_opaque(
+                &format!("{krate}-asks"),
+                statement,
+                linking("refl"),
+                Some(Location::new(number, Span::new(0, 0))),
+            );
+            number = number.saturating_add(1);
+        }
+        target.given_to_all(&mut program);
+        project.add_module(program_path(), program);
+        self.check_generated(project).map_err(|errors| named(errors, said))
+    }
+}
+
+#[never_panics]
+fn host_facts(name: &str) -> Term {
+    let module = ItemPath::root("RattleDescriptions")
+        .child("Linking")
+        .child("HostFacts");
+    Term::global(&module, name)
+}
+
+/// A refusal at one of the `said` is about its crate.
+#[never_panics]
+fn named(errors: Vec<Error>, said: &[(&str, Vec<HostFact>)]) -> Vec<Error> {
+    let mut named = Vec::new();
+    for error in errors {
+        if let Error::Antt(antt::Error::Rejected { location, message }) = &error
+            && let Some((krate, facts)) = said.get(location.file() as usize)
+        {
+            let facts = facts.iter().map(HostFact::text).collect();
+            named.push(Error::OtherHostFacts(Name::new(krate), facts, message.clone()));
+        } else {
+            named.push(error);
+        }
+    }
+    named
+}

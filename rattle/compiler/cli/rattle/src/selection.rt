@@ -51,7 +51,7 @@ pub fn read_by(session: &Session, texts: &Texts<'_>) -> Read {
         }
     }
     Read {
-        target: header::target_name(configuration.is_windows),
+        target: session.platform().name(),
         has_tests: configuration.tests == Tests::Kept,
         conditions: configuration.settings(),
         files,
@@ -123,18 +123,34 @@ fn options_of(arguments: &Arguments<'_>, session: &Session) -> String {
 
 #[never_panics]
 fn listed(it: &Summed) -> String {
+    about(Object::new(), it).end()
+}
+
+/// What the file of an interface says of itself.
+#[never_panics]
+pub fn about(object: Object, it: &Summed) -> Object {
     let (has_tests, conditions) = &it.made_with;
-    let mut texts = Vec::new();
-    for condition in conditions.as_slice() {
-        texts.push(String::from(condition.as_str()));
-    }
-    Object::new()
+    object
         .text("crate", it.krate.as_str())
-        .text("target", it.target)
+        .text("target", it.made_for.target)
+        .text_or_null("over", it.made_for.over)
         .flag("tests", *has_tests)
-        .texts("cfg", &texts)
-        .text("checksum", &format!("{:016x}", it.of_contents))
-        .end()
+        .texts("cfg", &names_in(conditions))
+        .text("checksum", &sum_text(it.of_contents))
+}
+
+#[never_panics]
+pub fn names_in(all: &IdVec<(), Name>) -> Vec<String> {
+    let mut texts = Vec::new();
+    for it in all.as_slice() {
+        texts.push(String::from(it.as_str()));
+    }
+    texts
+}
+
+#[never_panics]
+pub fn sum_text(sum: u64) -> String {
+    format!("{sum:016x}")
 }
 
 /// Of the source that a theorem is about.
@@ -175,7 +191,7 @@ pub fn gives(crate_name: &str, given: Option<(u64, Option<u64>)>) -> StoredGives
 
 #[never_panics]
 fn sum_at(sums: &IdVec<(), u64>, position: usize) -> Option<String> {
-    sums.as_slice().get(position).map(|sum| quoted(&format!("{sum:016x}")))
+    sums.as_slice().get(position).map(|sum| quoted(&sum_text(*sum)))
 }
 
 /// What the loader looked at and `selection` leaves out: files that are no part of the crate, and paths that had no
@@ -219,7 +235,7 @@ pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, 
 
     let mut out = Object::line("verdict")
         .text("crate", arguments.crate_name)
-        .text("written_for", header::target_name(arguments.is_windows))
+        .text("written_for", arguments.platform.name())
         .number("max_type_depth", arguments.limits.max_type_depth() as usize)
         .json("compiler", &quoted(header::source_hash()))
         .number("theorems", theorems.len())

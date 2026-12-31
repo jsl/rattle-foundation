@@ -5,7 +5,7 @@
 //! The command line.
 
 use crate::{host, paths};
-use driver::Tests;
+use driver::{Platform, Tests};
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
 
@@ -53,7 +53,10 @@ steps:
   theorem ROOT            check the crate's proofs/ and any --spec, and write its theorem
   typing THEOREM          type check a theorem's MIR and check how its statics start; a library isn't
                           proved without this, though a verdict does it if it is missing
-  verdict THEOREM...      link the theorems, with dependencies first, and compile their MIR
+  verdict THEOREM...      link the theorems, with dependencies first, and compile their MIR; for
+                          the draft target wasm64-unknown-unknown it compiles nothing, and writes
+                          what antt checked of the MIR alone
+  host-facts THEOREM...   check which facts of the host each crate named by --asks asks for (a draft)
   test-list ROOT          write each test's id and name, and how it has to end
   contract-list ROOT      write each function's signature and contract, as a line of JSON each, for a
                           tool that reads contracts (docs/CONTRACTS-JSON.md); it needs no proof, and
@@ -140,6 +143,10 @@ options:
   --records FILE            the .contracts.records of each crate below, even indirectly, which make a
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
+  --asks CRATE=FACT,...     only for host-facts: the facts of the host that this crate's theorem
+                            asks for, by their draft numbers in HostFacts.antt, or the names of system
+                            calls, such as 0,1,3,write. antt refuses any other list than the
+                            theorem's own
   --bodies FILE             a crate's bodies, which guide a verdict's optimizations
   --foreign-stack BYTES     with --image, how much stack foreign code can count on
                             (default: 100 KiB)
@@ -210,7 +217,10 @@ mir, bodies, expand, test-list, contract-list, and object with --baseline or -O3
                     theorem. With an `--image` it is a DLL, whose functions the program calls in C's
                     convention. The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
-                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`
+                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
+                    wasm64-unknown-unknown is a draft, agreed with nobody. A file NAME.wasm.rt takes
+                    the place of NAME.rt, and `contracts`, `theorem`, `typing` and `verdict` speak of
+                    MIR alone. Nothing here writes a WebAssembly module, so `build` refuses the target
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI
@@ -244,6 +254,7 @@ pub enum Step {
     Theorem,
     Typing,
     Verdict,
+    HostFacts,
     TestList,
     ContractList,
 }
@@ -313,6 +324,8 @@ pub struct Arguments<'a> {
     pub records: Vec<&'a str>,
     pub only: Vec<&'a str>,
     pub unproved_modules: Vec<&'a str>,
+    /// Each a CRATE=FACT,... word of `host-facts`.
+    pub asks: Vec<&'a str>,
     pub bodies: Vec<&'a str>,
     level: Option<Level>,
     pub fuel: Option<u32>,
@@ -324,8 +337,7 @@ pub struct Arguments<'a> {
     table_space: u64,
     pub uses_avx512: bool,
     pub foreign_stack: u64,
-    /// Whether a `.windows.rt` file stands in for its `.rt` file.
-    pub is_windows: bool,
+    pub platform: Platform,
     search_depth: u32,
     effort: EffortConfig,
     pub tests: Tests,
@@ -391,6 +403,7 @@ impl<'a> Arguments<'a> {
             records: Vec::new(),
             only: Vec::new(),
             unproved_modules: Vec::new(),
+            asks: Vec::new(),
             bodies: Vec::new(),
             level: None,
             fuel: None,
@@ -402,7 +415,7 @@ impl<'a> Arguments<'a> {
             table_space: limits::DEFAULT_TABLE_SPACE_BYTES,
             uses_avx512: false,
             foreign_stack: limits::DEFAULT_FOREIGN_STACK_BYTES,
-            is_windows: false,
+            platform: Platform::Linux,
             search_depth: limits::DEFAULT_SEARCH_DEPTH,
             effort: EffortConfig::default(),
             tests: Tests::Erased,
@@ -469,10 +482,7 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only -O3 takes a `--profile`"));
         }
         check_unproved(arguments.step, allows_unproved)?;
-        let checks_proofs = matches!(
-            arguments.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        );
+        let checks_proofs = arguments.checks_proofs();
         if arguments.proof_step_limit.is_some() && !checks_proofs {
             return Err(String::from("error: only proof steps take `--step-limit`"));
         }
@@ -512,11 +522,6 @@ impl<'a> Arguments<'a> {
                 "error: only `mir`, `theorem`, `typing` and `verdict` take `--hash-output`",
             ));
         }
-        if arguments.hash_output.is_some() && arguments.image.is_some() {
-            return Err(String::from(
-                "error: a verdict with an `--image` takes no `--hash-output`, since no hash here covers foreign code",
-            ));
-        }
         if arguments.seed.is_some() && !matches!(arguments.step, Step::Interpret) {
             return Err(String::from("error: only `interpret` takes `--seed`"));
         }
@@ -524,6 +529,7 @@ impl<'a> Arguments<'a> {
         arguments.check_target(links_windows)?;
         arguments.check_processor()?;
         arguments.check_mir()?;
+        arguments.check_asks()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
             return Err(String::from("error: only the `theorem` step takes `--trial`"));
         }
@@ -662,7 +668,7 @@ impl<'a> Arguments<'a> {
                 "error: only `build` takes `-g`, so a proved program has no line tables yet",
             ));
         }
-        if self.is_incremental || self.is_windows || self.image.is_some() {
+        if self.is_incremental || self.platform.is_windows() || self.image.is_some() {
             return Err(String::from(
                 "error: `-g` doesn't go with `--incremental`, `--watch`, `--image` or Windows yet",
             ));
@@ -729,16 +735,51 @@ impl<'a> Arguments<'a> {
             | Step::Interpret
             | Step::Logic
             | Step::Typing
-            | Step::Verdict => false,
+            | Step::Verdict
+            | Step::HostFacts => false,
         }
     }
 
-    /// A step that makes or checks a proof refuses Windows, so that no Windows source stands behind a verdict. A
-    /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
-    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
-    /// `--image`, which for Windows is a DLL.
+    /// A step that makes or checks a proof takes only Linux, so that no other source stands behind a verdict. A
+    /// step that reads no source has nothing for the target to change, so it refuses the others too, except `link`,
+    /// which is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or
+    /// without an `--image`, which for Windows is a DLL. For WebAssembly there are the steps before machine code, and
+    /// `build`, which is parsed so that a program that writes a module can take it (`rattle` refuses it when it builds).
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
-        let reads_source = match self.step {
+        let name = match self.platform {
+            Platform::Linux => return Ok(()),
+            Platform::Windows => {
+                if matches!(self.step, Step::Build) {
+                    self.check_windows_build(links_windows)?;
+                }
+                if matches!(self.step, Step::Link) {
+                    return Ok(());
+                }
+                "x86_64-windows"
+            }
+            Platform::Web => {
+                if matches!(self.step, Step::Object | Step::Link) {
+                    return Err(String::from(
+                        "error: this step writes x86-64 code, so it takes no `--target wasm64-unknown-unknown`",
+                    ));
+                }
+                if matches!(self.step, Step::Build) {
+                    self.check_web_build()?;
+                }
+                // These speak of MIR alone. `typing` and `verdict` are about the logic's draft target `wasm64`.
+                if matches!(
+                    self.step,
+                    Step::Contracts | Step::Theorem | Step::Typing | Step::HostFacts
+                ) {
+                    return Ok(());
+                }
+                if matches!(self.step, Step::Verdict) {
+                    return self.check_mir_alone();
+                }
+                "wasm64-unknown-unknown"
+            }
+        };
+        match self.step {
             Step::Build
             | Step::Interface
             | Step::CodegenInterface
@@ -748,40 +789,25 @@ impl<'a> Arguments<'a> {
             | Step::Expand
             | Step::Lint
             | Step::TestList
-            | Step::ContractList => true,
-            Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
-            Step::Export
-            | Step::Imports
-            | Step::Link
-            | Step::Interpret
-            | Step::Logic
+            | Step::ContractList => Ok(()),
+            Step::Object if matches!(self.level(), Level::Baseline | Level::O3) => Ok(()),
+            Step::Object => Err(format!(
+                "error: `object` takes `--target {name}` only with `--baseline` or `-O3`"
+            )),
+            Step::Logic
             | Step::Contracts
             | Step::Theorem
             | Step::Typing
-            | Step::Verdict => false,
-        };
-        if self.is_windows && matches!(self.step, Step::Build) {
-            self.check_windows_build(links_windows)?;
+            | Step::Verdict
+            | Step::HostFacts => Err(
+                format!(
+                    "error: this step makes or checks a proof, and nothing proves yet how Rattle relates to this target, so it refuses `--target {name}`"
+                ),
+            ),
+            Step::Export | Step::Imports | Step::Link | Step::Interpret => Err(format!(
+                "error: this step reads no source, so it takes no `--target {name}`"
+            )),
         }
-        if !self.is_windows || reads_source || matches!(self.step, Step::Link) {
-            return Ok(());
-        }
-        if matches!(
-            self.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        ) {
-            return Err(String::from(
-                "error: this step makes or checks a proof, and no model of Windows or proof of how it relates to Rattle exists yet, so it refuses `--target x86_64-windows`",
-            ));
-        }
-        if matches!(self.step, Step::Object) {
-            return Err(String::from(
-                "error: `object` takes `--target x86_64-windows` only with `--baseline` or `-O3`",
-            ));
-        }
-        Err(String::from(
-            "error: this step reads no source, so it takes no `--target x86_64-windows`",
-        ))
     }
 
     /// `build` makes a Windows program only with `--unproved` (which `check_unproved` has seen), in a `rattle` that
@@ -806,12 +832,70 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    /// A module is written one way, after O3's passes, so `build` takes `-O3` and `--whole-program`, which say what it
+    /// does anyway, and nothing that chooses another way or says something of an x86-64 program.
+    fn check_web_build(&self) -> Result<(), String> {
+        // A chain and not a loop, which would ask for an invariant.
+        // `-g` alone chooses `--baseline`, so it comes first.
+        let unused = if self.has_debug_info {
+            "-g"
+        } else if matches!(self.level, Some(Level::Baseline)) {
+            "--baseline"
+        } else if self.fuel.is_some() {
+            "--fuel"
+        } else if self.profile.is_some() {
+            "--profile"
+        } else if self.refuses_fallback {
+            "--no-fallback"
+        } else if self.asks_for_notes {
+            "--notes"
+        } else if self.is_incremental {
+            "--incremental"
+        } else if self.stack_size != limits::DEFAULT_STACK_BYTES {
+            "--stack-size"
+        } else if self.table_space != limits::DEFAULT_TABLE_SPACE_BYTES {
+            "--table-space"
+        } else {
+            return Ok(());
+        };
+        Err(format!("error: `build --target wasm64-unknown-unknown` is about a WebAssembly module, so it takes no `{unused}`"))
+    }
+
     /// Whether the step makes or checks a proof.
     pub fn checks_proofs(&self) -> bool {
         matches!(
             self.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
+            Step::Logic
+                | Step::Contracts
+                | Step::Theorem
+                | Step::Typing
+                | Step::Verdict
+                | Step::HostFacts
         )
+    }
+
+    /// A verdict for WebAssembly writes no program, so it takes nothing that says how to write one.
+    fn check_mir_alone(&self) -> Result<(), String> {
+        let unused = if self.image.is_some() {
+            "--image"
+        } else if self.writes_mir {
+            "--mir"
+        } else if !self.bodies.is_empty() {
+            "--bodies"
+        } else if self.uses_avx512 {
+            "--processor"
+        } else if self.level.is_some() || self.fuel.is_some() {
+            "-O3`, `--baseline` or `--fuel"
+        } else if self.stack_size != limits::DEFAULT_STACK_BYTES {
+            "--stack-size"
+        } else if self.table_space != limits::DEFAULT_TABLE_SPACE_BYTES {
+            "--table-space"
+        } else {
+            return Ok(());
+        };
+        Err(format!(
+            "error: `verdict --target wasm64-unknown-unknown` is about MIR alone and writes no program, so it takes no `{unused}`"
+        ))
     }
 
     fn check_processor(&self) -> Result<(), String> {
@@ -822,6 +906,14 @@ impl<'a> Arguments<'a> {
             ));
         }
         Ok(())
+    }
+
+    fn check_asks(&self) -> Result<(), String> {
+        match (matches!(self.step, Step::HostFacts), self.asks.is_empty()) {
+            (true, true) => Err(String::from("error: `host-facts` needs an `--asks CRATE=FACT,...`")),
+            (false, false) => Err(String::from("error: only `host-facts` takes `--asks`")),
+            _ => Ok(()),
+        }
     }
 
     fn check_mir(&self) -> Result<(), String> {
@@ -866,10 +958,34 @@ impl<'a> Arguments<'a> {
         }
         let is_taken = matches!(self.step, Step::Build)
             && matches!(self.level(), Level::O3)
-            && !self.is_windows;
+            && matches!(self.platform, Platform::Linux);
         if self.opt_functions.is_some() && !is_taken {
             return Err(String::from(
                 "error: only `build -O3` for Linux takes `--opt-functions`",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether the step can write a list of hashes, if it was asked for one. Parsing doesn't check this: whoever asked may
+    /// have an older list and an older output at these paths, and a refusal has to remove them first.
+    pub fn check_hash_output(&self) -> Result<(), String> {
+        if self.hash_output.is_none() {
+            return Ok(());
+        }
+        if self.image.is_some() {
+            return Err(String::from(
+                "error: a verdict with an `--image` takes no `--hash-output`, since no hash here covers foreign code",
+            ));
+        }
+        if matches!(self.step, Step::Verdict) && matches!(self.platform, Platform::Web) {
+            return Err(String::from(
+                "error: a verdict about MIR alone keeps no MIR, so it takes no `--hash-output`",
+            ));
+        }
+        if self.is_trial {
+            return Err(String::from(
+                "error: a trial writes no theorem that a list could be about, so it takes no `--hash-output`",
             ));
         }
         Ok(())
@@ -879,7 +995,7 @@ impl<'a> Arguments<'a> {
         // A Windows `build` links in the same process as a `link` does, so it takes the DLL that the program's
         // foreign calls name (`rattle` itself calls the host's functions).
         let takes_image = matches!(self.step, Step::Link | Step::Verdict)
-            || self.is_windows && matches!(self.step, Step::Build);
+            || self.platform.is_windows() && matches!(self.step, Step::Build);
         if self.image.is_some() && !takes_image {
             return Err(String::from("error: only `link` and `verdict` take an `--image`"));
         }
@@ -1041,6 +1157,7 @@ impl<'a> Arguments<'a> {
             "--spec" => self.spec_files.push(value),
             "--only" => self.only.push(value),
             "--unproved-module" => self.unproved_modules.push(value),
+            "--asks" => self.asks.push(value),
             "--bodies" => self.bodies.push(value),
             "--profile" => self.profile = Some(value),
             "--fuel" => self.fuel = Some(parse_fuel(value)?),
@@ -1052,7 +1169,7 @@ impl<'a> Arguments<'a> {
             "--table-space" => self.table_space = parse_size(value)?,
             "--processor" => self.uses_avx512 = parse_processor(value)?,
             "--foreign-stack" => self.foreign_stack = parse_size(value)?,
-            "--target" => self.is_windows = parse_target(value)?,
+            "--target" => self.platform = parse_target(value)?,
             "--threads" => self.threads = Some(parse_count(value)?),
             "--seed" => self.seed = Some(parse_amount(value)?),
             _ => set_effort(&mut self.effort, option, value)?,
@@ -1115,6 +1232,7 @@ fn writes_unproved(step: Step) -> bool {
         | Step::Theorem
         | Step::Typing
         | Step::Verdict
+        | Step::HostFacts
         | Step::TestList
         | Step::ContractList => false,
     }
@@ -1161,6 +1279,7 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "theorem" => Ok(Step::Theorem),
         "typing" => Ok(Step::Typing),
         "verdict" => Ok(Step::Verdict),
+        "host-facts" => Ok(Step::HostFacts),
         "test-list" => Ok(Step::TestList),
         "contract-list" => Ok(Step::ContractList),
         _ => Err(String::from(USAGE)),
@@ -1284,15 +1403,23 @@ fn parse_processor(word: &str) -> Result<bool, String> {
     }
 }
 
-/// Each target's name, and whether it is Windows. The first is the default.
-pub(crate) const TARGETS: &[(&str, bool)] = &[("x86_64-linux", false), ("x86_64-windows", true)];
+/// Each target's name. The first is the default.
+pub(crate) const TARGETS: &[(&str, Platform)] = &[
+    ("x86_64-linux", Platform::Linux),
+    ("x86_64-windows", Platform::Windows),
+    ("wasm64-unknown-unknown", Platform::Web),
+];
 
-/// Whether it is Windows.
-fn parse_target(word: &str) -> Result<bool, String> {
-    for &(name, is_windows) in TARGETS {
+fn parse_target(word: &str) -> Result<Platform, String> {
+    for &(name, platform) in TARGETS {
         if name == word {
-            return Ok(is_windows);
+            return Ok(platform);
         }
+    }
+    if word == "wasm32-unknown-unknown" {
+        return Err(String::from(
+            "error: `wasm32-unknown-unknown` isn't built yet, since the library is proved for a `usize` of 64 bits; use `wasm64-unknown-unknown`",
+        ));
     }
     Err(format!("error: unknown target `{word}`"))
 }

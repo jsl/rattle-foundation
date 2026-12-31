@@ -50,15 +50,33 @@ What a reader of `cfg` has to know:
 | `crate`, `target`, `tests`, `cfg`, `files` | As on the line `crate` |
 | `left_out` | Those of `files` that leave themselves out with a false `#![cfg(..)]` |
 | `options` | `edition`, as the year in effect; `env`, only the names, not the values; `max_type_depth`, which can differ from one crate to the next, since a theorem holds for every larger one too; `max_implied_bounds`; `checks`; `lossy_casts`; and `library`, whether the crate is one of `--library-crates` |
-| `interfaces`, `codegen_interfaces` | For each that was given, in order, the `crate` that it is of, the `target`, the `tests` and the `cfg` that the file says it was made with, and the `checksum` that it ends with, which finds damage and is no digest. The checksum doesn't cover the others, so two files with one checksum can be for two targets. A step that proves refuses a file whose first line names another `target` than its own, so each of these is the theorem's `target`. That is a name and no more: a file that was made for the theorem's `target` over an interface of another one has the right name and the other one's constants, and no step refuses it. It refuses such contracts too, whose file names the target on its first line and isn't listed here |
+| `interfaces`, `codegen_interfaces` | For each that was given, in order, the `crate` that it is of, the `target`, `over`, the `tests` and the `cfg` that the file says it was made with. `over` is another target than `target` that an interface below this one was made for, however far below, or `null`; of several it is the first that `rattle --print target-list` has. Then the `checksum` that it ends with, which finds damage and is no digest. The checksum doesn't cover the others, so two files with one checksum can be for two targets. A step that proves refuses a file whose first line names another `target` than its own, or any `over`, so in a theorem each `target` is the theorem's and each `over` is `null`. These are names and no more: a first line that was written by hand passes, and one that was made over an interface of the same `target` with other features, tests or sources has no word of it. It refuses contracts of another target too, whose file names the target on its first line and isn't listed here |
 
 It lacks what is in the files, the values of `--env`, the files of `specs/` and `proofs/`, the parts of a crate that `--only` or `--unproved-module` leave unproved, the axioms of the logic that `--axiom` accepts, `--processor`, the limits on work other than the two in `options` (`--search-depth`, `--max-macro-depth` and the like), and the files that are in `included_files`. An edit that changes no result can change the last, as can a comment that names an `include_str!`, so they are on the other lines: `looked-at` has `other_files`, those that were loaded and are no part of the crate, such as that of a `mod name;` in a macro that nobody calls, and `absent`, the paths that had no file. A file that was read and could not be used is on no line.
+
+An interface doesn't say which files it was made over, but for `over`. The `interface` and `codegen-interface` steps of `rattle` write that beside it, to `OUTPUT.made-over`: a line `made-over` for each interface that the step read and then for each codegen interface, sorted by crate, and a line `made` last. Without that line, the file was cut off.
+
+| Key | Value |
+| --- | --- |
+| `reason`, `version` | `made-over`, `1` |
+| `kind` | `interface` or `codegen-interface` |
+| `crate`, `target`, `over`, `tests`, `cfg`, `checksum` | As for the entries of `interfaces` above |
+
+| Key | Value |
+| --- | --- |
+| `reason`, `version` | `made`, `1` |
+| `crate`, `target`, `over`, `tests`, `cfg` | Of the interface that the step made |
+| `interface`, `codegen_interface` | The checksum of each that it wrote, or `null` |
+| `lines` | How many lines come before this one |
+| `compiler` | The hash of the compiler's sources |
+
+No step reads that file. It is what still tells two interfaces apart that were made over other features, tests or sources of one target and have the same contents: these are then the same bytes. An interface that held the list would change with each file below it, and a build that compares files would make again what reads it. The order of the options changes neither the list nor, for the features, the interface. A checksum has 64 bits: it finds accidents and is no digest.
 
 | Key of `verdict` | Holds |
 |---|---|
 | `crate`, `written_for`, `max_type_depth`, `compiler` | The program, the target that the verdict writes for, its limit, and the hash of the compiler's sources |
 | `theorems` | How many lines follow |
-| `one_target` | Whether the theorems name one target. It is `true`, since a verdict refuses a theorem that names another `target` than `x86_64-linux`, which is what the statement of every verdict is about. That needn't be `written_for` |
+| `one_target` | Whether the theorems name one target. It is `true`, since a verdict refuses a theorem that names another `target` than its statement is about. That is `x86_64-linux` for each verdict that writes a program, whatever `written_for` is. For `wasm64-unknown-unknown`, whose verdict is about MIR alone, it is that target |
 | `dependents_agree` | Whether the theorems that read an interface of one crate read the same one. It doesn't say that this interface is of the source that the crate's own theorem is about |
 | `owners_agree` | Whether each interface that a theorem read is the one that its crate's own theorem gives: `false` if one differs, and `null` if none differs and a theorem doesn't say what it gives |
 | `gives` | The line `gives` of each theorem, in the same order: the `crate`, and the checksums of the `interface` and the `codegen_interface` that this theorem's own source gives, made again by the `theorem` step with its own options. They are the values that a dependent's `interfaces` and `codegen_interfaces` have, or `null` if the step could not make them. The `codegen_interface` is `null` too if the step was not given a `--codegen-interface` for each `--interface`, as for some crates of the library. A checksum finds damage and accidents. It is no digest, and it doesn't cover the interface file's first line |
@@ -71,7 +89,7 @@ Every step, whichever it is, first removes `OUTPUT.selections` beside the output
 
 `path` is as on the line `crate`, `kind` is `module` or `included`, and `bytes` and `sha256` are the length and the SHA-256 of the file as the step read it, its byte order mark too. `selection` names files and not what is in them, so two lists can have one `selection` and other lines `source`.
 
-`theorem`, `typing` and `verdict` write such lines only on request, to `--hash-output FILE`, and never into a theorem: a comment changes them, and a proof's file changes only when its result does.
+`theorem`, `typing` and `verdict` write such lines only on request, to `--hash-output FILE`, and never into a theorem: a comment changes them, and a proof's file changes only when its result does. A verdict with an `--image`, one about MIR alone and a `--trial` refuse the option, and remove an older list and an older output at the paths that they were given. A step with nothing to prove, such as `theorem --tests` of a crate without tests, writes an empty file, and a list that has only its last line.
 
 | Step | Its lines |
 |---|---|

@@ -44,13 +44,13 @@ pub fn has_test_code(arguments: &Arguments<'_>, pool: &Pool) -> Result<bool, Str
         .map_err(|errors| render::errors(&session, &errors))
 }
 
-/// Whether `with_io_tests` lists anything, given these interfaces. Its list comes from `add_tests` too.
+/// Whether `with_io_tests` lists anything, given the interfaces of `--if-io-tests`. Its list comes from `add_tests` too.
 #[never_panics]
 #[unconfined]
-pub fn has_io_test(interfaces: &[&str]) -> Result<bool, String> {
+pub fn has_io_test(arguments: &Arguments<'_>) -> Result<bool, String> {
     let mut tests = Vec::new();
-    for &path in interfaces {
-        let (_, interface) = disk::read_interface(path)?;
+    for &path in &arguments.if_io_tests {
+        let interface = steps::open_interface(arguments, path)?;
         interface.add_tests(&mut tests);
     }
     for test in &tests {

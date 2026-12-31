@@ -4,8 +4,10 @@
 //! The last step, which links the crates' theorems.
 
 mod assembling;
+pub(crate) mod asked;
 pub(crate) mod assuming;
 mod layer;
+pub(crate) mod mir_alone;
 pub(crate) mod owners;
 mod quoting;
 pub(crate) mod staged;
@@ -32,7 +34,7 @@ use crate::link::slices::{add_slices, cut_to_slices};
 use crate::select::find_missing;
 use crate::target::{all_for_the_build, for_the_build};
 use crate::verdict::staged::{Host, define_crates, is_verified, program_path, quote_limits};
-use crate::{Error, Prover, Theorem};
+use crate::{Error, Prover, SemanticTarget, Theorem};
 use antt::{Interface, Later, Module, Project, StoredInterface, Term};
 use base::{ItemId, ItemPath, Name};
 use codegen::{Named, Unit};
@@ -241,16 +243,21 @@ fn add_typing_with<level l>(
 {
     if routines.is_empty() {
         let typed: Vec<&Theorem> = theorems.iter().collect();
-        return add_typing(project, &typed, limits);
+        return add_typing(project, &typed, SemanticTarget::X64, limits);
     }
     let stand_ins = routines.add_stand_ins(project);
     let mut typed: Vec<&Theorem> = theorems.iter().collect();
     typed.push(&stand_ins);
-    add_typing(project, &typed, limits);
+    add_typing(project, &typed, SemanticTarget::X64, limits);
 }
 
 /// A slice, or a crate whose typing step was skipped or ran with other limits, is checked here.
-fn add_typing<level l>(project: &mut Project, theorems: &[&Theorem], limits: CompilationConfig)
+fn add_typing<level l>(
+    project: &mut Project,
+    theorems: &[&Theorem],
+    target: SemanticTarget,
+    limits: CompilationConfig,
+)
     logic l
     ensures { (StaysDirect {l}) ((libraries_of {l}) project.old) ((libraries_of {l}) project.new) }
     panics_only_if { AnttMayPanic }
@@ -259,7 +266,7 @@ fn add_typing<level l>(project: &mut Project, theorems: &[&Theorem], limits: Com
 
     let mut number: u32 = 0;
     for &it in theorems {
-        add_typing_of(project, it, number, &all, limits);
+        add_typing_of(project, it, number, &all, target, limits);
         number = number.saturating_add(1);
     }
 }
@@ -269,6 +276,7 @@ fn add_typing_of<level l>(
     theorem: &Theorem,
     number: u32,
     all: &[Shown<'_>],
+    target: SemanticTarget,
     limits: CompilationConfig,
 )
     logic l
@@ -278,7 +286,7 @@ fn add_typing_of<level l>(
     if !matches!(theorem.typed_with, Some(own) if own.is_same(limits)) {
         project.add_module(
             theorem.place().path(Library::Typing),
-            crate_is_typed(theorem, number, all, limits),
+            crate_is_typed(theorem, number, all, target, limits),
         );
     } else if theorem.lower.is_none() {
         project.add_interface(&Interface::from_bytes(theorem.typing.as_slice().to_vec()));
@@ -320,6 +328,7 @@ fn program_theorem<level l>(
     let mut program = Module::new();
     program.take_level();
     let host = Host {
+        target: SemanticTarget::X64,
         limits,
         has_routines: !routines.is_empty(),
         has_imports: false,

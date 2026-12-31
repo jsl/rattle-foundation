@@ -270,6 +270,19 @@ impl<'a> Sources<'a> {
                     name.as_str(),
                     reason.as_str()
                 ),
+                Error::NeedsX86(name) => format!(
+                    "error: the program needs the `asm fn` `{}`, whose code is x86-64's, and this verdict is for another target\n\n",
+                    name.as_str()
+                ),
+                Error::NoTheorem(krate) => format!(
+                    "error: `--asks` names `{}`, and no theorem of that crate is given\n\n",
+                    krate.as_str()
+                ),
+                Error::OtherHostFacts(krate, facts, reason) => format!(
+                    "error: the theorem of `{}` doesn't ask for exactly these facts of the host: {{{}}}\n    antt says: {reason}\n\n",
+                    krate.as_str(),
+                    facts.join(", ")
+                ),
                 Error::NoImports => String::from(
                     "error: the program calls no foreign function, so it takes no `--image`\n\n",
                 ),

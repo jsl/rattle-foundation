@@ -89,6 +89,7 @@ allowances = [
   ("steps::image_error", allocations),
   ("steps::layouts_in", allocations),
   ("steps::link_error", allocations),
+  ("steps::open_interface", calls_named [ "close", "fstat", "openat", "read" ]),
   ("steps::read_codegen_interfaces", calls_named [ "close", "fstat", "openat", "read" ]),
   ("steps::read_interface", calls_named [ "close", "fstat", "openat", "read" ]),
   ("steps::sum_of", allocations),

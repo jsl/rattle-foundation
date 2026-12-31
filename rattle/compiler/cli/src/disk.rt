@@ -5,7 +5,7 @@
 
 use crate::stored;
 use encoding::catalog::{Catalog, Run};
-use crate::header::{self, Kind, MadeWith};
+use crate::header::{self, Kind, MadeFor, MadeWith};
 use crate::messages;
 use base::Name;
 use encoding::Encode;
@@ -42,11 +42,11 @@ pub(crate) fn layouts_in(path: &str, file: Vec<u8>) -> Result<(Versions, Layouts
 #[unconfined]
 pub fn write_layouts(
     path: &str,
-    (target, made_with): (&str, MadeWith),
+    (made_for, made_with): (MadeFor, &MadeWith),
     versions: Versions,
     file: Vec<u8>,
 ) -> Result<(), String> {
-    write_chunks(path, &[header::of_interface(Kind::CodegenInterface, target, &made_with, versions), file])
+    write_chunks(path, &[header::of_interface(Kind::CodegenInterface, made_for, made_with, versions), file])
 }
 
 /// Reads what [`write_with_limits`] or `exports::write` wrote, and fails unless that was given the same
@@ -135,8 +135,7 @@ pub struct Summed {
     pub of_file: Option<u64>,
     /// The one that the file ends with. It covers neither the first line nor `made_with`.
     pub of_contents: u64,
-    /// The target that the file was made for.
-    pub target: &'static str,
+    pub made_for: MadeFor,
     pub made_with: MadeWith,
 }
 
@@ -148,7 +147,7 @@ impl Summed {
             krate: versions.krate(),
             of_file: if sums_file { Some(u64::from_le_bytes(encoding::checksum_of(file))) } else { None },
             of_contents: encoding::stored_checksum(contents),
-            target: header::target_of(file, kind),
+            made_for: header::made_for(file, kind),
             made_with: header::made_with(file).ok_or_else(|| damaged(path))?,
         })
     }
@@ -158,13 +157,13 @@ impl Summed {
 #[unconfined]
 pub fn write_interface(
     path: &str,
-    (target, made_with): (&str, MadeWith),
+    (made_for, made_with): (MadeFor, &MadeWith),
     interface: &Interface,
     file: Vec<u8>,
 ) -> Result<(), String> {
     let mut versions = Versions::none();
     versions.add_interface(interface);
-    write_chunks(path, &[header::of_interface(Kind::Interface, target, &made_with, versions), file])
+    write_chunks(path, &[header::of_interface(Kind::Interface, made_for, made_with, versions), file])
 }
 
 #[unconfined]
@@ -384,10 +383,11 @@ pub fn absolute(path: &str) -> Result<String, String> {
     Ok(whole.to_string_lossy().into_owned())
 }
 
-/// Also removes the lists that a verdict left beside it.
+/// Also removes the lists that a verdict or an interface has beside it.
 #[unconfined]
 pub fn remove_old_output(path: &str) -> Result<(), String> {
     remove_old(path)?;
+    remove_old(&made_over_beside(path))?;
     remove_old_lists(path)
 }
 
@@ -406,6 +406,11 @@ pub fn axioms_beside(executable: &str) -> String {
 /// The file that says which selection each theorem of an executable names.
 pub fn selections_beside(executable: &str) -> String {
     format!("{executable}.selections")
+}
+
+/// The file that says which interfaces an interface was made over.
+pub fn made_over_beside(interface: &str) -> String {
+    format!("{interface}.made-over")
 }
 
 #[unconfined]

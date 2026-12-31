@@ -11,7 +11,7 @@ use crate::contract_list::json::Object;
 use crate::sources::Sources;
 use crate::testing::hexadecimal;
 use base::ItemId;
-use cli::arguments::Arguments;
+use cli::arguments::{Arguments, Step};
 use cli::{disk, header, steps};
 use codegen::Unit;
 use driver::Session;
@@ -51,7 +51,7 @@ fn list_of(arguments: &Arguments<'_>, session: &Session, unit: &Unit) -> String 
     }
 
     let under = Object::new()
-        .text("target", header::target_name(session.configuration().is_windows))
+        .text("target", session.platform().name())
         .number("max_type_depth", arguments.limits.max_type_depth() as usize)
         .end();
     out.push_str(
@@ -192,6 +192,21 @@ pub fn of_files(arguments: &Arguments<'_>, reason: &str, mut lines: Vec<String>)
         lines.push(named(Object::line("read").text("path", *path), &bytes_of(*path)?).end());
     }
     write_beside(arguments, reason, lines)
+}
+
+/// For a step that finds nothing to prove: its output is an empty file, and the list of hashes, if it was asked for one,
+/// has only its last line.
+#[never_panics]
+#[unconfined]
+pub fn write_nothing(arguments: &Arguments<'_>) -> Result<(), String> {
+    disk::write(arguments.output, &[])?;
+    let reason = match arguments.step {
+        Step::Mir => "mir",
+        Step::Typing => "typing",
+        Step::Verdict => "verdict",
+        _ => "theorem",
+    };
+    write_beside(arguments, reason, Vec::new())
 }
 
 /// Writes the lines and a last one, which names the output that they are about.

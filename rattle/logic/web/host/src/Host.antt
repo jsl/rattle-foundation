@@ -1,0 +1,13 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The draft target, and no system calls. A program's theorem names only its target, limits and calls.
+
+mod Host {𝓁} where
+from RattleDescriptions.Use {𝓁} use Host
+from RattleLanguage.Limits use CompilationConfig
+from RattleLanguage.Target use wasm64
+from std.Option use none
+
+abbrev pub web_host : CompilationConfig → Host
+web_host limits = record { target = wasm64; limits = limits; system_calls = λ _. none }

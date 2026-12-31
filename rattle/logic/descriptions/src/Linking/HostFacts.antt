@@ -9,11 +9,13 @@ from Prim.Native.Char use code
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌≤◌
 from Prim.Native.String use String
 use Prim.Native.String as Text
-from RattleDescriptions.Use {𝓁} use Host, Use, of_the_host
+from RattleDescriptions.Use {𝓁} use Host, Use, locally, of_the_host, with_body
 from RattleLanguage.Target use bits64, is_report, word_bytes
 from RattleSpecs.SystemCalls use CallSignature, HasCallAs
 from RattleSpecs.ThisTarget use ThisTarget
-from std.Bool use true
+from native.Bool use eqb, ltb
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
 -- Fact 0. Every function has this one and the next.
@@ -66,3 +68,20 @@ fact_for_call name = 256 + hash_name name 0
 
 abbrev pub makes_system_call : (name : String) → CallSignature → Use
 makes_system_call name signature = of_the_host (fact_for_call name) (HasSystemCall name signature)
+
+-- The numbers of the facts that a list of uses asks of the host, each once, from the least.
+abbrev pub in_order : (number : ℕ) → List ℕ → List ℕ
+in_order number [] = [ number ]
+in_order number (first ∷ rest) =
+    cond (eqb number first) (first ∷ rest) (
+      cond (ltb number first) (number ∷ first ∷ rest) (first ∷ in_order number rest))
+
+abbrev pub with_facts_of : Use → List ℕ → List ℕ
+with_facts_of (of_the_host number _) others = in_order number others
+with_facts_of (with_body it) others = with_facts_of it others
+with_facts_of (locally _ it) others = with_facts_of it others
+with_facts_of _ others = others
+
+abbrev pub facts_asked : List Use → List ℕ
+facts_asked [] = []
+facts_asked (one ∷ rest) = with_facts_of one (facts_asked rest)

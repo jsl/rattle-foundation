@@ -39,8 +39,14 @@ use std::process::ExitCode;
 #[unconfined]
 pub fn compile(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     match arguments.step {
-        Step::Interface => steps::interface(arguments, pool),
-        Step::CodegenInterface => steps::codegen_interface(arguments, pool),
+        Step::Interface => {
+            steps::interface(arguments, pool)?;
+            Ok(())
+        }
+        Step::CodegenInterface => {
+            steps::codegen_interface(arguments, pool)?;
+            Ok(())
+        }
         Step::Shims => steps::shims(arguments, pool),
         Step::Mir if arguments.hash_output.is_some() => Err(String::from(
             "error: the bootstrap compiler doesn't have `--hash-output`",

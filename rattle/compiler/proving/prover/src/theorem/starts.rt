@@ -8,10 +8,10 @@
 
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
-use crate::Theorem;
+use crate::{SemanticTarget, Theorem};
 use crate::hiding::Hiding;
 use crate::select::Selected;
-use crate::verdict::staged::{quote_limits, target};
+use crate::verdict::staged::quote_limits;
 use antt::{Location, Module, Project, Term};
 use base::{ItemId, ItemPath, Name, Span};
 use goals::{Library, Plan, linking};
@@ -73,6 +73,7 @@ pub fn add_starts(
 pub fn check_starts(
     theorem: &Theorem,
     number: u32,
+    target: SemanticTarget,
     limits: CompilationConfig,
     typing: &mut Module,
 ) {
@@ -89,7 +90,7 @@ pub fn check_starts(
 
         let name = start_name(it.id());
         let is_right = guards("IsAsDescribed")
-            .apply(target())
+            .apply(target.quoted())
             .apply(quote_limits(limits))
             .apply(place.cite(theorem.code_library(), "code"))
             .apply(place.cite(Library::Typing, "headers"));
@@ -97,7 +98,7 @@ pub fn check_starts(
         let location = Location::new(number, Span::new(offset, 0));
         typing.define_opaque(
             &name,
-            crate::target::for_the_build(statement),
+            target.given_to(statement),
             Term::lambda("_", linking("refl")),
             Some(location),
         );

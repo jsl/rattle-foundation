@@ -67,11 +67,49 @@ fn a_crate_for_windows_has_windows_values() {
 /// `limits` compares this number with the logic's targets.
 #[test]
 fn each_target_has_the_logics_pointer_width() {
-    for is_windows in [false, true] {
+    for (is_windows, is_web) in [(false, false), (true, false), (false, true)] {
         let mut configuration = Configuration::without_features(Tests::Erased);
         configuration.is_windows = is_windows;
+        configuration.is_web = is_web;
         let mut widths = configuration.settings();
         widths.retain(|it| it.starts_with("target_pointer_width="));
         assert_eq!(widths, vec![format!("target_pointer_width=\"{}\"", limits::POINTER_BITS)]);
+    }
+}
+
+/// Those of rustc's `wasm64-unknown-unknown`, which has no operating system.
+#[test]
+fn a_crate_for_webassembly_has_the_values_of_rustcs_target() {
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    configuration.has_debug_assertions = false;
+    configuration.is_web = true;
+    let settings = configuration.settings();
+    assert_eq!(settings.len(), 20);
+    for on in [
+        "target_arch=\"wasm64\"",
+        "target_os=\"unknown\"",
+        "target_family=\"wasm\"",
+        "target_vendor=\"unknown\"",
+        "target_env=\"\"",
+        "target_pointer_width=\"64\"",
+        "target_endian=\"little\"",
+        "target_feature=\"bulk-memory\"",
+        "target_has_atomic=\"64\"",
+        "panic=\"abort\"",
+    ] {
+        assert!(holds(&configuration, on));
+        assert!(settings.contains(&String::from(on)));
+    }
+    for off in [
+        "unix",
+        "windows",
+        "target_arch=\"wasm32\"",
+        "target_arch=\"x86_64\"",
+        "target_os=\"linux\"",
+        "target_family=\"unix\"",
+        "target_feature=\"simd128\"",
+    ] {
+        assert!(!holds(&configuration, off));
+        assert!(!settings.contains(&String::from(off)));
     }
 }

@@ -1,0 +1,70 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a crate may ask of this host. It gives facts 0 to 3 of `HostFacts.antt`. Facts 4 to 6, which are about mapping,
+-- threads and system calls, are false of it, so the link has none to give a crate that asks for one.
+
+mod Proofs {𝓁} where
+from Prim.Native.String use String
+from RattleDescriptions.Linking.HostFacts {𝓁} use
+    Has64BitPointers, HasSystemCall, HasTarget, Supports, SupportsAtomicPointers, SupportsMapping,
+    SupportsSystemCalls, SupportsThreads
+from RattleLanguage.Limits use CompilationConfig
+from RattleLanguage.Target use wasm64
+from RattleOwnership.Values use IsValidTarget
+from RattleSpecs.SystemCalls use CallSignature
+from RattleSpecs.ThisTarget use targeting
+from RattleStatements.Linking.Launching {𝓁} use no_loader
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleWebHost.Host {𝓁} use web_host
+from std.List use [], ◌∷◌
+from std.Logic use Empty
+from std.Path use refl
+
+pub wasm64_is_valid : IsValidTarget wasm64
+wasm64_is_valid = record {
+  pointer_align = (3, refl);
+  int_max_align = (4, refl);
+  max_atomic_size = (3, refl);
+  page_size = (16, refl);
+  pointers_fit = omega;
+  has_futexes = omega;
+}
+
+pub supports_core : (limits : CompilationConfig) → Supports (web_host limits)
+supports_core _ = record { aligns_atomics = omega; aligns_pages = refl }
+
+pub supports_atomic_pointers :
+    (limits : CompilationConfig) → SupportsAtomicPointers (web_host limits)
+supports_atomic_pointers _ = record { aligned = refl; wide = omega; aligns_words = omega }
+
+abbrev pub known_web : (limits : CompilationConfig) → KnownHost (web_host limits)
+known_web limits = record {
+  valid = wasm64_is_valid;
+  foreign = nothing_foreign;
+  loading = no_loader;
+  facts =
+      [
+        record { id = 0; Holds = Supports; proof = supports_core limits },
+        record { id = 1; Holds = SupportsAtomicPointers; proof = supports_atomic_pointers limits },
+        record { id = 2; Holds = Has64BitPointers; proof = record { size = refl } },
+        record { id = 3; Holds = HasTarget (targeting wasm64); proof = record { it = refl } },
+      ];
+}
+
+pub maps_nothing : (limits : CompilationConfig) → SupportsMapping (web_host limits) → Empty {0}
+maps_nothing _ claim = grind_qf (claim.it)
+
+pub has_no_threads : (limits : CompilationConfig) → SupportsThreads (web_host limits) → Empty {0}
+has_no_threads _ claim = grind_qf (claim.it)
+
+pub makes_no_calls :
+    (limits : CompilationConfig) → SupportsSystemCalls (web_host limits) → Empty {0}
+makes_no_calls _ claim = grind_qf (claim.it)
+
+-- Nor does it answer any call by name, not even `report`, which shows a panic's text. So no crate that makes one links here.
+pub answers_no_call :
+    (limits : CompilationConfig) (name : String) (signature : CallSignature)
+    → HasSystemCall name signature (web_host limits)
+    → Empty {0}
+answers_no_call _ _ _ claim = grind_qf (claim.listed)

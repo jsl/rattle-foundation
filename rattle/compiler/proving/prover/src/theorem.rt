@@ -385,6 +385,12 @@ impl Prover {
         parametric::cite_proofs(&plan, &headers, &mut theorems);
 
         let assembly_goals = assembly.take_goals(&selected, selection.uses_avx512);
+        if selection.refuses_assembly
+            && let Some(at) = assembly.first_location()
+        {
+            let text = String::from("an `asm fn` is x86-64 code, so a theorem for this target can't have one");
+            return Err(vec![Error::NoRule(at, text)]);
+        }
         let stubs = assembly.stubs(&plan, &selected)?;
         if stubs.is_some() {
             link::stubs::replace_references(assembly.linked(), &mut selected);

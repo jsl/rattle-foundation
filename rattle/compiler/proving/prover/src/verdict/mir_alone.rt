@@ -1,0 +1,164 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The last step for a target that has a host in the logic and no machine model. What antt checks is about MIR alone,
+//! so nothing here gives that MIR to a backend, and no executable or module comes of it.
+
+ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
+
+use super::layer::{Layer, layers_of};
+use super::staged::{self, Host, program_path};
+use super::{add_interfaces, add_typing, find_too_deep, main_of, owners, quoting};
+use crate::instances::{Added, find_added};
+use crate::layers::stack;
+use crate::layouts::explain_untyped;
+use crate::link::routines::Routines;
+use crate::link::slices::{add_slices, cut_to_slices};
+use crate::select::find_missing;
+use crate::{Error, Prover, SemanticTarget, Theorem};
+use antt::{Module, StoredInterface, Term};
+use base::{ItemPath, Name};
+use limits::CompilationConfig;
+use quote::{cite, quote_id};
+
+/// That MIR meets `main`'s contract on a target. It has the names of what was checked and no MIR: a type of its own,
+/// so that no step can take it for a `Verdict`, which is about x86-64 Linux and which an executable is built from.
+#[derive(Drop)]
+pub struct MirVerdict {
+    crates: Vec<(Name, usize)>,
+    limits: CompilationConfig,
+    axioms: Vec<String>,
+}
+
+impl MirVerdict {
+    /// Each crate, with how many functions of it the statement is about. A sliced crate has only what `main` reaches.
+    #[total]
+    pub fn crates(&self) -> &[(Name, usize)] {
+        self.crates.as_slice()
+    }
+
+    #[total]
+    pub fn limits(&self) -> CompilationConfig {
+        self.limits
+    }
+
+    /// Those of the logic that the proofs may use.
+    #[total]
+    pub fn axioms(&self) -> &[String] {
+        self.axioms.as_slice()
+    }
+}
+
+impl Prover {
+    /// Each theorem comes after those of its crate's dependencies. `proved` has each crate's interface.
+    pub fn check_mir_alone(
+        &self,
+        mut theorems: Vec<Theorem>,
+        proved: &[StoredInterface],
+        main_crate: &str,
+        target: SemanticTarget,
+        limits: CompilationConfig,
+    ) -> Result<MirVerdict, Vec<Error>>
+        panics_only_if { AnttMayPanic }
+    {
+        owners::check_program(&theorems)?;
+        cut_to_slices(&mut theorems);
+        let mut missing = find_missing(&theorems, main_crate);
+        missing.append(&mut find_too_deep(&theorems, limits));
+        // An `asm fn`'s code is x86-64's.
+        let routines = Routines::of(&theorems);
+        for it in routines.assembled() {
+            missing.push(Error::NeedsX86(it.code.name().clone()));
+        }
+        if !missing.is_empty() {
+            return Err(missing);
+        }
+
+        let stacked = stack(&theorems)?;
+        let added = find_added(&stacked).map_err(|error| vec![error])?;
+        let mut project = self.project();
+        add_interfaces(&mut project, proved);
+        add_slices(&mut project, &theorems, &added, &stacked);
+        let typed: Vec<&Theorem> = theorems.iter().collect();
+        add_typing(&mut project, &typed, target, limits);
+
+        let stacked: Vec<&Theorem> = stacked.iter().map(|it| it.1).collect();
+        let layers = layers_of(&stacked);
+        quoting::add_all(&mut project, &layers);
+        let program = program_theorem(
+            &theorems, added, &stacked, &layers, main_crate, target, limits,
+        );
+        project.add_module(program_path(), program);
+        let axioms = match self.check_generated(project) {
+            Ok(it) => it,
+            Err(errors) => return Err(explain_untyped(errors, &typed, limits)),
+        };
+
+        let mut crates = Vec::new();
+        for it in &theorems {
+            crates.push((it.krate.clone(), it.mir.functions().len()));
+        }
+        Ok(MirVerdict {
+            crates,
+            limits,
+            axioms,
+        })
+    }
+}
+
+/// `theorem : IsVerified target limits calls loader code main (λ _. claim_of main-claim nil)`
+///
+/// `Verdict`'s statement has `main-guarantee` in the last place, which is a claim for each input that Linux gives. This
+/// target's loader gives none, so the claim is the one that `main-claim` makes of a program started with nothing.
+#[never_panics]
+fn program_theorem(
+    theorems: &[Theorem],
+    added: Vec<Added>,
+    stacked: &[&Theorem],
+    layers: &[Layer],
+    main_crate: &str,
+    target: SemanticTarget,
+    limits: CompilationConfig,
+) -> Module {
+    let mut program = Module::new();
+    program.take_level();
+    let host = Host {
+        target,
+        limits,
+        has_routines: false,
+        has_imports: false,
+    };
+
+    let about = statement(Term::Innermost(0), main_crate, target, limits);
+    staged::define_crates(&mut program, theorems, added);
+    let proof = staged::is_verified(&mut program, stacked, main_crate, &host);
+    let carried = quoting::carry(&mut program, layers, Term::lambda("code", about), proof);
+    target.given_to_all(&mut program);
+
+    let stated = statement(quoting::code(layers), main_crate, target, limits);
+    program.define_opaque("theorem", target.given_to(stated), target.given_to(carried), None);
+    program
+}
+
+#[never_panics]
+fn statement(
+    code: Term,
+    main_crate: &str,
+    target: SemanticTarget,
+    limits: CompilationConfig,
+) -> Term {
+    let contracts = ItemPath::root("Rattle")
+        .child(main_crate)
+        .child("contracts");
+    let claim = cite("RattleDescriptions", "Program", "claim_of")
+        .apply(Term::global(&contracts, "main-claim"))
+        .apply(cite("RattleOwnership", "Model", "nil"));
+    cite("RattleGuarantees", "Verified", "IsVerified")
+        .apply(target.quoted())
+        .apply(staged::quote_limits(limits))
+        .apply(target.system_calls())
+        .apply(target.loader())
+        .apply(code)
+        .apply(quote_id(main_of(main_crate)))
+        .apply(Term::lambda("_", claim))
+}

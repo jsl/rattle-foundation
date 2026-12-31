@@ -6,6 +6,7 @@
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
 mod beside;
+pub mod mir_alone;
 
 use crate::axioms;
 use crate::contract_list::places::Texts;
@@ -21,7 +22,7 @@ use cli::disk::Summed;
 use cli::header::{self, Kind};
 use cli::steps::{open_summed, whole_crate};
 use cli::{disk, lints, messages, render};
-use driver::{Session, Tests};
+use driver::{Platform, Session, Tests};
 use elaborate::Elaborated;
 use encoding::{Encode, SharedBytes};
 use known_logic::{Files, KnownLogic, Lacks};
@@ -29,7 +30,8 @@ use limits::{CompilationConfig, DEFAULT_STACK_BYTES, DEFAULT_TABLE_SPACE_BYTES};
 use link_versions::Versions;
 use pool::Pool;
 use prover::{
-    Computed, Contracts, Interfaces, Layers, Layouts, Logic, Prover, Selection, Theorem, all_layers,
+    Computed, Contracts, Interfaces, Layers, Layouts, Logic, Prover, Selection, SemanticTarget, Theorem,
+    all_layers,
 };
 use resolve::Expansion;
 use runtime::RuntimeConfig;
@@ -38,9 +40,9 @@ use types::Items;
 /// An interface with no records begins with its checksum, which ties it to the rest of its file.
 const CHECKSUM_BYTES: usize = 16;
 
-/// What the statement of every verdict is about, in the prover's `statement`: Linux's system calls and its loader on
-/// x86-64. It isn't the target that the program is written for, which is `arguments.is_windows`.
-const STATED_FOR: &str = "x86_64-linux";
+/// What the statement of a verdict that writes a program is about, in the prover's `statement`: Linux's system calls and
+/// its loader on x86-64. It isn't the target that the program is written for, which is `arguments.platform`.
+const STATED_FOR: Platform = Platform::Linux;
 
 #[unconfined]
 pub fn logic(arguments: &Arguments<'_>) -> Result<(), String>
@@ -148,7 +150,7 @@ pub fn contracts(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     let (records, rest) = Interface::split_records(interface.as_bytes());
     let records = SharedBytes::from_vec(records.to_vec());
     beside::write(arguments, &known, beside::RECORDS, &records, &mut inputs)?;
-    let first_line = header::of_contracts(header::target_name(arguments.is_windows));
+    let first_line = header::of_contracts(arguments.platform.name());
     write_before(&known, arguments.output, first_line, inputs, contracts, rest)
 }
 
@@ -302,13 +304,13 @@ fn read_whole(
     own: Option<&str>,
     other_records: &[&str],
 ) -> Result<Whole, String> {
-    let (inputs, contracts, mut interface) = read_before::<Contracts>(arguments, known, path, Some(header::target_name(arguments.is_windows)))?;
+    let (inputs, contracts, mut interface) = read_before::<Contracts>(arguments, known, path, Some(arguments.platform.name()))?;
     if own == Some(contracts.krate()) {
         let records: SharedBytes = beside::read(arguments, known, path, beside::RECORDS, &inputs)?;
         interface.records = records.as_slice().to_vec();
     }
     for other in other_records {
-        let records: SharedBytes = decode(known, other, &disk::read(other)?, Some(header::target_name(arguments.is_windows)))?;
+        let records: SharedBytes = decode(known, other, &disk::read(other)?, Some(arguments.platform.name()))?;
         interface.records.extend_from_slice(records.as_slice());
     }
     Ok((inputs, contracts, interface))
@@ -334,7 +336,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
 {
     // Every proved build runs this with `--tests` too. With no tests there is no harness to read the output.
     if arguments.tests == Tests::Kept && !crate::testing::has_test_code(arguments, pool)? {
-        return disk::write(arguments.output, &[]);
+        return hashes::write_nothing(arguments);
     }
 
     let (prover, known) = start(arguments)?;
@@ -422,6 +424,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 unproved: &arguments.unproved_modules,
                 is_sliced: arguments.is_sliced,
                 uses_avx512: arguments.uses_avx512,
+                refuses_assembly: matches!(arguments.platform, Platform::Web),
                 is_trial: arguments.is_trial,
                 editor: arguments.antt_lsp.map(
                     |_|
@@ -556,11 +559,15 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
     let (inputs, (made, names), untyped, proved) = read_theorem(arguments, &known, path)?;
     // The types are checked for one target, and the theorem says which one its source was chosen for.
     let chosen_for = selection::target_of(&names);
-    if chosen_for != header::target_name(arguments.is_windows) {
+    if chosen_for != arguments.platform.name() {
         return Err(format!(
             "error: {path} is the theorem of a source chosen for {chosen_for}, so its `typing` takes `--target {chosen_for}`"
         ));
     }
+    let target = match arguments.platform {
+        Platform::Web => SemanticTarget::Wasm64,
+        Platform::Linux | Platform::Windows => SemanticTarget::X64,
+    };
     let theorem = prover
         .check_typing(
             untyped,
@@ -568,6 +575,7 @@ pub fn typing(arguments: &Arguments<'_>) -> Result<(), String>
             &contracts,
             &interfaces,
             &layouts,
+            target,
             arguments.limits,
         )
         .map_err(without_sources)?;
@@ -643,10 +651,11 @@ fn read_theorems(
 ) -> Result<(Vec<Theorem>, Vec<StoredInterface>, Ids, Vec<StoredNames>), String> {
     let (mut made_from, mut crates, mut proved) = (Vec::new(), Vec::new(), Vec::new());
     let (mut ids, mut selections) = (Ids::new(), Vec::new());
+    let stated = stated_for(arguments.platform);
     let files = pool.map(&arguments.inputs, |path| read_theorem(arguments, known, path));
     for (path, file) in arguments.inputs.iter().zip(files) {
         let (inputs, (made, names), layers, interface) = file?;
-        check_chosen_for(path, selection::target_of(&names))?;
+        check_chosen_for(path, selection::target_of(&names), stated)?;
         ids.add_all(made.into_vec())?;
         selections.push(names);
         made_from.push(inputs);
@@ -660,10 +669,18 @@ fn read_theorems(
     Ok((all_layers(crates), proved, ids, selections))
 }
 
+/// The Web has no backend, so there a statement is about the target that `--target` names: see `mir_alone`.
+#[never_panics]
+fn stated_for(platform: Platform) -> &'static str {
+    if matches!(platform, Platform::Web) {
+        return platform.name();
+    }
+    STATED_FOR.name()
+}
+
 /// antt would take the theorem of a source chosen for another target, since it is given no target to compare.
 #[never_panics]
-fn check_chosen_for(path: &str, target: &str) -> Result<(), String> {
-    let stated = STATED_FOR;
+fn check_chosen_for(path: &str, target: &str, stated: &str) -> Result<(), String> {
     if target == stated {
         return Ok(());
     }
@@ -933,7 +950,7 @@ fn decode<T: Encode>(
 ) -> Result<T, String> {
     let (_, stamped) = header::check(path, file, Kind::Proof)?;
     if let Some(target) = target {
-        header::check_for_proof(path, header::target_of(file, Kind::Proof), target)?;
+        header::check_for_proof(path, header::made_for(file, Kind::Proof), target)?;
     }
     let contents = match known.contents_of(stamped) {
         Ok(contents) => contents,

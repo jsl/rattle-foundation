@@ -5,7 +5,7 @@
 
 use crate::arguments::{Arguments, Step, has_name};
 use crate::disk::Summed;
-use crate::header::{self, Kind, MadeWith};
+use crate::header::{self, Kind, MadeFor, MadeWith};
 use crate::stored::{self, Input};
 use crate::{disk, messages, render, windows_link};
 use base::{IdVec, ItemId, Name};
@@ -24,37 +24,52 @@ use resolve::Interface;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// What a step wrote that makes an interface, a codegen interface or both, and what it read for them.
+#[derive(Drop)]
+pub struct Made {
+    pub made_for: MadeFor,
+    pub made_with: MadeWith,
+    /// The checksums that the files end with, for those that the step wrote.
+    pub interface: Option<u64>,
+    pub codegen_interface: Option<u64>,
+    /// The interfaces that it read, in the order of the options, and then the codegen interfaces.
+    pub below: Vec<Summed>,
+}
+
 #[unconfined]
-pub fn interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
-    let mut session = match arguments.codegen_output {
+pub fn interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<Made, String> {
+    let (mut session, below) = match arguments.codegen_output {
         Some(path) => {
             disk::remove_old(path)?;
             open_for_codegen(arguments, pool)?
         }
-        None => open_lazily(arguments, arguments.tests, pool)?,
+        None => open_lazily_summed(arguments, arguments.tests, pool)?,
     };
     let outcome = session.interface(pool);
     check_layouts(arguments, &session)?;
     let interface = outcome.map_err(|errors| render::errors(&session, &errors))?;
     let file = file_of_interface(&interface)?;
+    let mut made = made_by(&session, below);
+    made.interface = Some(encoding::stored_checksum(&file));
     if let Some(path) = arguments.codegen_output {
-        write_layouts(arguments, &mut session, path, Some(&file), pool)?;
+        write_layouts(arguments, &mut session, &mut made, path, Some(&file), pool)?;
     }
 
-    let made_with = made_with(&session);
     // The process is about to exit, so freeing this would only waste time.
     std::mem::forget(session);
-    disk::write_interface(arguments.output, made_with, &interface, file)
+    disk::write_interface(arguments.output, (made.made_for, &made.made_with), &interface, file)?;
+    Ok(made)
 }
 
 #[unconfined]
-pub fn codegen_interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
-    let mut session = open_for_codegen(arguments, pool)?;
-    write_layouts(arguments, &mut session, arguments.output, None, pool)?;
+pub fn codegen_interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<Made, String> {
+    let (mut session, below) = open_for_codegen(arguments, pool)?;
+    let mut made = made_by(&session, below);
+    write_layouts(arguments, &mut session, &mut made, arguments.output, None, pool)?;
 
     // As in `interface`.
     std::mem::forget(session);
-    Ok(())
+    Ok(made)
 }
 
 /// The file records no limits. It is the same under any that accept the crate, and a proof for many
@@ -63,6 +78,7 @@ pub fn codegen_interface(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), S
 fn write_layouts(
     arguments: &Arguments<'_>,
     session: &mut Session,
+    made: &mut Made,
     path: &str,
     written: Option<&[u8]>,
     pool: &Pool,
@@ -80,20 +96,29 @@ fn write_layouts(
     for (krate, checksum) in session.library_checksums() {
         versions.add_checksum(krate, checksum);
     }
-    disk::write_layouts(path, made_with(session), versions, file_of_layouts(arguments, &layouts))
+    let file = file_of_layouts(arguments, &layouts);
+    made.codegen_interface = Some(encoding::stored_checksum(&file));
+    disk::write_layouts(path, (made.made_for, &made.made_with), versions, file)
 }
 
-/// The target, the test mode and the conditions that decided what the crate is.
-fn made_with(session: &Session) -> (&'static str, MadeWith) {
+/// The target, the test mode and the conditions that decided what the crate is, and the files `below` that it was read with.
+fn made_by(session: &Session, below: Vec<Summed>) -> Made {
     let configuration = session.configuration();
     let mut conditions = IdVec::new();
     for it in &configuration.settings() {
         conditions.push(Name::new(it));
     }
-    (
-        header::target_name(configuration.is_windows),
-        (configuration.tests == Tests::Kept, conditions),
-    )
+    let mut made_for = MadeFor::target(session.platform().name());
+    for it in &below {
+        made_for.note(it.made_for);
+    }
+    Made {
+        made_for,
+        made_with: (configuration.tests == Tests::Kept, conditions),
+        interface: None,
+        codegen_interface: None,
+        below,
+    }
 }
 
 pub fn file_of_interface(interface: &Interface) -> Result<Vec<u8>, String> {
@@ -250,7 +275,7 @@ pub fn link_inputs(
     positions: &[Position],
     pool: &Pool,
 ) -> Result<(), String> {
-    if arguments.is_windows {
+    if arguments.platform.is_windows() {
         return windows_link::link(arguments, inputs, pool);
     }
     if let Some(path) = arguments.image {
@@ -417,7 +442,7 @@ pub fn open_objects(
 pub fn link_error(arguments: &Arguments<'_>, error: &BuildError) -> String {
     let main = format!("{}::main", arguments.crate_name);
     match error {
-        BuildError::Link(error) if arguments.is_windows => {
+        BuildError::Link(error) if arguments.platform.is_windows() => {
             format!("error: {}", messages::windows_link_error(error, &main))
         }
         BuildError::Link(error) => format!("error: {}", messages::link_error(error, &main)),
@@ -487,7 +512,7 @@ pub fn open_source(
     session.set_debug_assertions(arguments.has_debug_assertions(name));
     session.set_edition(arguments.edition_of(name));
     session.set_variables(arguments.variables_of(name));
-    session.set_windows(arguments.is_windows);
+    session.set_platform(arguments.platform);
     session.set_may_be_library(has_name(&arguments.library_crates, name));
     match session.load(&Disk, root, pool) {
         Ok(()) => Ok(session),
@@ -548,7 +573,7 @@ fn load(
     session.set_checks(arguments.has_checks(arguments.crate_name));
     session.set_edition(arguments.edition_of(arguments.crate_name));
     session.set_variables(arguments.variables_of(arguments.crate_name));
-    session.set_windows(arguments.is_windows);
+    session.set_platform(arguments.platform);
     session.set_may_be_library(has_name(&arguments.library_crates, arguments.crate_name));
     let mut outcome = session.load(&Disk, root, pool);
     if outcome.is_ok() {
@@ -607,9 +632,16 @@ fn sum_of(
 ) -> Result<Summed, String> {
     let sum = Summed::new(path, file, kind, matches!(decoding, Decoding::Summed))?;
     if arguments.checks_proofs() {
-        header::check_for_proof(path, sum.target, header::target_name(arguments.is_windows))?;
+        header::check_for_proof(path, sum.made_for, arguments.platform.name())?;
     }
     Ok(sum)
+}
+
+/// An interface that no option `--interface` gives. A step that proves refuses the same ones here as there.
+#[unconfined]
+pub fn open_interface(arguments: &Arguments<'_>, path: &str) -> Result<Interface, String> {
+    let (_, interface, _) = read_interface(arguments, path, Decoding::OnFirstUse)?;
+    Ok(interface)
 }
 
 #[unconfined]
@@ -658,10 +690,14 @@ pub fn check_layouts(arguments: &Arguments<'_>, session: &Session) -> Result<(),
     Ok(())
 }
 
+/// Also gives what [`open_summed`] gives of an `--untracked` step.
 #[unconfined]
-pub fn open_for_codegen(arguments: &Arguments<'_>, pool: &Pool) -> Result<Session, String> {
-    let (session, _) = open_for_linking(arguments, pool)?;
-    Ok(session)
+pub fn open_for_codegen(
+    arguments: &Arguments<'_>,
+    pool: &Pool,
+) -> Result<(Session, Vec<Summed>), String> {
+    let (session, _, sums) = open_with_layouts(arguments, pool)?;
+    Ok((session, sums))
 }
 
 /// Also returns the versions of the interfaces that it read. Call [`check_layouts`] after asking for an
@@ -671,13 +707,21 @@ pub fn open_for_linking(
     arguments: &Arguments<'_>,
     pool: &Pool,
 ) -> Result<(Session, Versions), String> {
+    let (session, used, _) = open_with_layouts(arguments, pool)?;
+    Ok((session, used))
+}
+
+#[unconfined]
+fn open_with_layouts(
+    arguments: &Arguments<'_>,
+    pool: &Pool,
+) -> Result<(Session, Versions, Vec<Summed>), String> {
     if arguments.codegen_interfaces.len() != arguments.interfaces.len() {
         return Err(String::from(
             "error: this step needs a `--codegen-interface` for each `--interface`",
         ));
     }
-    let (session, used, _) = load(arguments, arguments.tests, Decoding::OnFirstUse, pool)?;
-    Ok((session, used))
+    load(arguments, arguments.tests, Decoding::OnFirstUse, pool)
 }
 
 pub fn whole_crate(batches: &[Arc<Unit>]) -> Unit {

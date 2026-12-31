@@ -72,7 +72,7 @@ crate_line=$(head -n 1 list.jsonl)
 files=$(sed -E 's/^.*"files":(\[.*\]),"included_files":.*$/\1/' <<< "$crate_line")
 [[ $selection == *'"files":'"$files"',"left_out":[],"options":{"edition":2024,"env":[],"max_type_depth":128,'* ]] ||
     fail "the selection has other files than the line of the crate, or other options than were given"
-[[ $(sed 's/^.*,"interfaces"://; s/,"codegen_interfaces":.*//' <<< "$selection" | grep -o '"crate":"[a-z]*"' | cut -d'"' -f4 | paste -sd' ') == \
+[[ $(sed 's/^.*,"interfaces"://; s/,"codegen_interfaces":.*//' <<< "$selection" | grep -o '"crate":"[a-z]*","target"' | cut -d'"' -f4 | paste -sd' ') == \
     "${crates[*]}" ]] || fail "the selection's interfaces aren't those that were given, in their order"
 
 copy commented
@@ -145,6 +145,101 @@ contracts renamed renamed.jsonl
 grep -q '"written":"u8","resolved":"u64"' list.jsonl
 grep -q '"written":"u8","resolved":"u16"' renamed.jsonl
 ! grep -q '"resolved":"[^"]*u64' renamed.jsonl || fail "the old meaning of \`u8\` is still in the list"
+
+# An interface that was made over another one for another target can have the contents of its honest twin. The file beside it
+# says what it was made over, and its first line has the other target's name.
+mkdir -p chain/{low,middle,high,top}/src
+printf 'fn inside() -> u32 {\n    cfg!(windows) as u32 + cfg!(feature = "fast") as u32\n}\n\npub fn value() -> u32 {\n    inside()\n}\n' > chain/low/src/lib.rs
+printf 'pub fn value() -> u32 {\n    low::value()\n}\n' > chain/middle/src/lib.rs
+printf 'pub fn value() -> u32 {\n    middle::value()\n}\n' > chain/high/src/lib.rs
+printf 'pub fn value() -> u32 {\n    high::value()\n}\n' > chain/top/src/lib.rs
+# link STEP FOLDER CRATE BELOW [OPTION...]
+link() {
+    (cd "chain/$3" && "$rattle" "$1" --library-crates "$list" --crate-name "$3" --output "../../$2/$3.$1" "${@:5}" \
+        "${all[@]/#..\/below/../../below}" ${4:+--interface "../../$2/$4.interface" --codegen-interface "../../$2/$4.codegen-interface"} src/lib.rs)
+}
+entry() {  # FOLDER KEY: a key of the entry for `high` in the list of `top`
+    sed 's/,"codegen_interfaces":.*//' "$1/top.contract-list" | grep '"reason":"selection"' | grep -o '{"crate":"high".*' |
+        grep -o "\"$2\":\(\"[0-9a-f]*\"\|\[[^]]*\]\)" | head -n 1
+}
+for folder in honest mixed fast; do
+    mkdir $folder
+    target=()
+    [[ $folder != mixed ]] || target=(--target x86_64-windows)
+    [[ $folder != fast ]] || target=(--feature low/fast --feature low/another)
+    for step in interface codegen-interface; do link $step $folder low "" "${target[@]}"; done
+    for step in interface codegen-interface; do link $step $folder middle low; done
+    for step in interface codegen-interface; do link $step $folder high middle; done
+    link contract-list $folder top high
+done
+[[ $(entry honest checksum) == "$(entry mixed checksum)" ]] || fail "the case has to be one that no checksum shows"
+below() { grep "^{\"reason\":\"made-over\",\"version\":1,\"kind\":\"$2\",\"crate\":\"$3\"," "$1.made-over"; }  # FILE KIND CRATE
+for kind in interface codegen-interface; do
+    for folder in honest mixed; do
+        file=$folder/middle.$kind
+        [[ $(wc -l < $file.made-over) == $(($(grep -c '"made-over"' $file.made-over) + 1)) ]] || fail "$file.made-over isn't whole"
+        tail -n 1 $file.made-over | grep -q '^{"reason":"made","version":1,"crate":"middle","target":"x86_64-linux","over":' || fail "$file.made-over isn't about \`middle\`"
+    done
+    below honest/middle.$kind $kind low | grep -q '"target":"x86_64-linux","over":null,"tests":false,' || fail "the honest $kind isn't listed"
+    below mixed/middle.$kind $kind low | grep -q '"target":"x86_64-windows","over":"x86_64-linux","tests":false,' || fail "the $kind for Windows isn't listed"
+done
+sum='"[0-9a-f]{16}"'
+tail -n 1 honest/middle.interface.made-over | grep -qE "\"interface\":$sum,\"codegen_interface\":null,\"lines\":[0-9]+,\"compiler\":\"[0-9a-f]+\"}\$" || fail "the list doesn't say what the step wrote"
+# With another feature below, no first line and no checksum differs, so the files are the same ones. Only the list differs.
+for kind in interface codegen-interface; do
+    cmp -s honest/middle.$kind fast/middle.$kind || fail "the $kind changes with a file below it that has the same contents"
+    ! cmp -s honest/middle.$kind.made-over fast/middle.$kind.made-over || fail "the list hides another feature below"
+    below fast/middle.$kind $kind low | grep -qF '"feature=\"fast\""' || fail "the list doesn't name the feature below"
+done
+# Neither the order of two features nor that of two interfaces changes the list, nor the interface.
+order() {  # FOLDER OPTION...
+    mkdir "$1"
+    "$rattle" interface --library-crates "$list" --crate-name order --output "$1/order.rti" --codegen-output "$1/order.rtc" \
+        "${all[@]/#..\/below/below}" "${@:2}" chain/order.rs
+}
+printf 'pub fn value() -> u32 {\n    low::value()\n}\n' > chain/order.rs
+files=() turned=()
+for crate in low middle; do
+    files+=(--interface honest/$crate.interface --codegen-interface honest/$crate.codegen-interface)
+    turned=(--interface honest/$crate.interface --codegen-interface honest/$crate.codegen-interface "${turned[@]}")
+done
+order one --feature order/a --feature order/b "${files[@]}"
+order features --feature order/b --feature order/a "${files[@]}"
+order files --feature order/a --feature order/b "${turned[@]}"
+tail -n 1 one/order.rti.made-over | grep -qE "\"interface\":$sum,\"codegen_interface\":$sum," || fail "the list lacks one of two files that the step wrote"
+cmp one/order.rti.made-over features/order.rti.made-over || fail "the order of two features changes the list"
+cmp one/order.rti.made-over files/order.rti.made-over || fail "the order of two interfaces changes the list"
+cmp one/order.rti features/order.rti && cmp one/order.rtc features/order.rtc ||
+    fail "the order of two features changes the interface"
+# A step that fails leaves no older list.
+mkdir failed
+cp one/order.rti.made-over failed/order.rti.made-over
+! "$rattle" interface --crate-name order --output failed/order.rti --interface missing.interface chain/order.rs 2> /dev/null
+[[ ! -e failed/order.rti.made-over ]] || fail "a failed step left an older list"
+
+# Its first line names another target that a file below it was made for, two crates down too. In `mixed`, `low` is for
+# Windows over the library for Linux, and `middle` and `high` are for Linux.
+name_of() { head -n 1 "$1" | cut -d' ' -f3-; }
+for kind in interface codegen-interface; do
+    [[ $(name_of honest/middle.$kind) == $kind && $(name_of honest/high.$kind) == $kind ]] || fail "an honest $kind names a target"
+    [[ $(name_of mixed/low.$kind) == "$kind for x86_64-windows over x86_64-linux" ]] || fail "the $kind of \`low\` doesn't name Windows and Linux"
+    for crate in middle high; do
+        [[ $(name_of mixed/$crate.$kind) == "$kind for x86_64-linux over x86_64-windows" ]] || fail "the $kind of \`$crate\` doesn't say \`over\`"
+    done
+done
+grep -q '{"crate":"high","target":"x86_64-linux","over":null,' honest/top.contract-list || fail "an honest \`high\` is over another target"
+grep -q '{"crate":"high","target":"x86_64-linux","over":"x86_64-windows",' mixed/top.contract-list || fail "the list of \`top\` lacks \`over\`"
+# Over two other targets it names one, whichever option came first.
+printf 'pub fn value() -> u32 {\n    1\n}\n' > chain/web.rs
+for step in interface codegen-interface; do
+    "$rattle" $step --library-crates "$list" --crate-name web --target wasm64-unknown-unknown --output web.$step "${all[@]/#..\/below/below}" chain/web.rs
+done
+for order in "mixed/low web" "web mixed/low"; do
+    options=()
+    for file in $order; do options+=(--interface "$file.interface" --codegen-interface "$file.codegen-interface"); done
+    "$rattle" interface --library-crates "$list" --crate-name both --output both.interface "${all[@]/#..\/below/below}" "${options[@]}" chain/web.rs
+    [[ $(name_of both.interface) == "interface for x86_64-linux over x86_64-windows" ]] || fail "\`over\` depends on the order of the options: $order"
+done
 
 # With its tests, the list has two functions more, and says that only the tests have them.
 contracts whole tests.jsonl --tests
