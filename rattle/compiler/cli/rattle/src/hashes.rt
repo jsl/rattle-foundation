@@ -51,7 +51,7 @@ fn list_of(arguments: &Arguments<'_>, session: &Session, unit: &Unit) -> String 
     }
 
     let under = Object::new()
-        .text("target", crate::selection::name_of(session.configuration().is_windows))
+        .text("target", header::target_name(session.configuration().is_windows))
         .number("max_type_depth", arguments.limits.max_type_depth() as usize)
         .end();
     out.push_str(

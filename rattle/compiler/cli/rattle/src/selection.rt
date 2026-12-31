@@ -51,16 +51,11 @@ pub fn read_by(session: &Session, texts: &Texts<'_>) -> Read {
         }
     }
     Read {
-        target: name_of(configuration.is_windows),
+        target: header::target_name(configuration.is_windows),
         has_tests: configuration.tests == Tests::Kept,
         conditions: configuration.settings(),
         files,
     }
-}
-
-#[never_panics]
-pub fn name_of(is_windows: bool) -> &'static str {
-    if is_windows { "x86_64-windows" } else { "x86_64-linux" }
 }
 
 /// Call this before the session gives its definitions away. `summed` is what came with the session.
@@ -75,9 +70,15 @@ pub fn new(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>, summ
     }
 
     let (mut interfaces, mut codegen_interfaces) = (Checksums::new(), Checksums::new());
+    let (mut shown, mut codegen_shown) = (Vec::new(), Vec::new());
     for (position, it) in summed.iter().enumerate() {
-        let list = if position < arguments.interfaces.len() { &mut interfaces } else { &mut codegen_interfaces };
+        let (list, texts) = if position < arguments.interfaces.len() {
+            (&mut interfaces, &mut shown)
+        } else {
+            (&mut codegen_interfaces, &mut codegen_shown)
+        };
         list.push((it.krate.clone(), it.of_contents));
+        texts.push(listed(it));
     }
 
     let text = Object::line("selection")
@@ -88,8 +89,8 @@ pub fn new(arguments: &Arguments<'_>, session: &Session, texts: &Texts<'_>, summ
         .list("files", &read.files)
         .texts("left_out", &left_out)
         .json("options", &options_of(arguments, session))
-        .list("interfaces", &listed(&interfaces))
-        .list("codegen_interfaces", &listed(&codegen_interfaces))
+        .list("interfaces", &shown)
+        .list("codegen_interfaces", &codegen_shown)
         .end();
     (
         (SharedBytes::from_vec(text.into_bytes()), Name::new(read.target)),
@@ -121,12 +122,12 @@ fn options_of(arguments: &Arguments<'_>, session: &Session) -> String {
 }
 
 #[never_panics]
-fn listed(sums: &Checksums) -> Vec<String> {
-    let mut all = Vec::new();
-    for (krate, sum) in sums.as_slice() {
-        all.push(Object::new().text("crate", krate.as_str()).text("checksum", &format!("{sum:016x}")).end());
-    }
-    all
+fn listed(it: &Summed) -> String {
+    Object::new()
+        .text("crate", it.krate.as_str())
+        .text("target", it.target)
+        .text("checksum", &format!("{:016x}", it.of_contents))
+        .end()
 }
 
 #[never_panics]
@@ -212,7 +213,7 @@ pub fn list_of(arguments: &Arguments<'_>, theorems: &[StoredNames]) -> (String, 
 
     let mut out = Object::line("verdict")
         .text("crate", arguments.crate_name)
-        .text("written_for", name_of(arguments.is_windows))
+        .text("written_for", header::target_name(arguments.is_windows))
         .number("max_type_depth", arguments.limits.max_type_depth() as usize)
         .json("compiler", &quoted(header::source_hash()))
         .number("theorems", theorems.len())

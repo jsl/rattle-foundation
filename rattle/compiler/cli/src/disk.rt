@@ -40,8 +40,8 @@ pub(crate) fn layouts_in(path: &str, file: Vec<u8>) -> Result<(Versions, Layouts
 }
 
 #[unconfined]
-pub fn write_layouts(path: &str, versions: Versions, file: Vec<u8>) -> Result<(), String> {
-    write_chunks(path, &[header::new(Kind::CodegenInterface, versions), file])
+pub fn write_layouts(path: &str, target: &str, versions: Versions, file: Vec<u8>) -> Result<(), String> {
+    write_chunks(path, &[header::for_target(Kind::CodegenInterface, target, versions), file])
 }
 
 /// Reads what [`write_with_limits`] or `exports::write` wrote, and fails unless that was given the same
@@ -128,8 +128,10 @@ pub struct Summed {
     pub krate: Name,
     /// Of the whole file, if the step was asked to compare it later.
     pub of_file: Option<u64>,
-    /// The one that the file ends with.
+    /// The one that the file ends with. It doesn't cover the first line.
     pub of_contents: u64,
+    /// The target that the file was made for.
+    pub target: &'static str,
 }
 
 impl Summed {
@@ -140,16 +142,17 @@ impl Summed {
             krate: versions.krate(),
             of_file: if sums_file { Some(u64::from_le_bytes(encoding::checksum_of(file))) } else { None },
             of_contents: encoding::stored_checksum(contents),
+            target: header::target_of(file, kind),
         })
     }
 }
 
 /// It takes what `to_bytes` gave.
 #[unconfined]
-pub fn write_interface(path: &str, interface: &Interface, file: Vec<u8>) -> Result<(), String> {
+pub fn write_interface(path: &str, target: &str, interface: &Interface, file: Vec<u8>) -> Result<(), String> {
     let mut versions = Versions::none();
     versions.add_interface(interface);
-    write_chunks(path, &[header::new(Kind::Interface, versions), file])
+    write_chunks(path, &[header::for_target(Kind::Interface, target, versions), file])
 }
 
 #[unconfined]

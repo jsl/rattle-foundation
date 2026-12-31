@@ -50,7 +50,7 @@ What a reader of `cfg` has to know:
 | `crate`, `target`, `tests`, `cfg`, `files` | As on the line `crate` |
 | `left_out` | Those of `files` that leave themselves out with a false `#![cfg(..)]` |
 | `options` | `edition`, as the year in effect; `env`, only the names, not the values; `max_type_depth`, which can differ from one crate to the next, since a theorem holds for every larger one too; `max_implied_bounds`; `checks`; `lossy_casts`; and `library`, whether the crate is one of `--library-crates` |
-| `interfaces`, `codegen_interfaces` | For each that was given, in order, the `crate` that it is of and the `checksum` that it ends with, which finds damage and is no digest |
+| `interfaces`, `codegen_interfaces` | For each that was given, in order, the `crate` that it is of, the `target` that the file says it was made for, and the `checksum` that it ends with, which finds damage and is no digest. The checksum doesn't cover the target, so two files with one checksum can be for two |
 
 It lacks what is in the files, the values of `--env`, the files of `specs/` and `proofs/`, the parts of a crate that `--only` or `--unproved-module` leave unproved, the axioms of the logic that `--axiom` accepts, `--processor`, the limits on work other than the two in `options` (`--search-depth`, `--max-macro-depth` and the like), and the files that are in `included_files`. An edit that changes no result can change the last, as can a comment that names an `include_str!`, so they are on the other lines: `looked-at` has `other_files`, those that were loaded and are no part of the crate, such as that of a `mod name;` in a macro that nobody calls, and `absent`, the paths that had no file. A file that was read and could not be used is on no line.
 
