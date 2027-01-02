@@ -45,6 +45,9 @@ def check_lookup(root, good):
     check(root, good, bytes([217, 169]), b"386\n", 0,
           "MATCH | modeled stdout 3338360a | ADD and two digit transfers validated",
           lookup=True)
+    check(root, good, bytes([217, 169]), b"368\n", 1,
+          "WRONG EXPECTATION | modeled stdout 3338360a | ADD and two digit transfers validated",
+          lookup=True)
     changed = root / "repeated-zero"
     image = bytearray(good.read_bytes())
     if image[0x16174:0x16178] != bytes.fromhex("210080d2"):
@@ -172,7 +175,7 @@ def main(add, xor):
             check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
             check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
         check_lookup(root, good)
-        print("PASS 31 file checks and eight protocol controls")
+        print("PASS 32 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":
