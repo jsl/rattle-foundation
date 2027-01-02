@@ -77,6 +77,7 @@ def check_addresses(root, good):
     check(root, repeated, equal, b"2\n", 0, "MATCH | modeled stdout 320a")
     check(root, repeated, equal, b"2\n", 2, "INCONCLUSIVE | no validated addition path", True)
     check(root, repeated, bytes([1, 2]), b"3\n", 1, "WRONG SUM | modeled stdout 320a")
+    check(root, repeated, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
 
 
 def main(add, xor):
@@ -132,7 +133,7 @@ def main(add, xor):
             changed.write_bytes(image)
             check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
             check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
-        print("PASS 25 file checks and eight protocol controls")
+        print("PASS 26 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":
