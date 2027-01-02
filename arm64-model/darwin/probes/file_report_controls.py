@@ -25,7 +25,7 @@ def check(root, image, pair, claim, code, contains, require_add=False):
     print(*results, sep="\n", flush=True)
     if code != 2 or (len(pair) == 2 and len(claim) <= 4):
         identity = (f"image SHA-256 {hashlib.sha256(image.read_bytes()).hexdigest()} "
-                    f"input {pair.hex()} expected stdout {claim.hex()} | ")
+                    f"input {pair.hex()} expected stdout {claim.hex() or '(empty)'} | ")
         contains = identity + contains
     if (actual.returncode != code or len(results) != 1 or contains not in results[0]
             or ("ADD required" in results[0]) != require_add
@@ -104,6 +104,7 @@ def main(add, xor):
         check(root, good, high, b"510\n", 0, "MATCH | modeled stdout 3531300a")
         check(root, good, high, b"510", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
         check(root, good, high, b"511\n", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
+        check(root, good, high, b"", 1, "WRONG EXPECTATION | modeled stdout 3531300a")
         check(root, other, high, b"510\n", 1, "WRONG SUM | modeled stdout 300a")
         # Both operations give 3 here. A single success cannot identify the program.
         check(root, other, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
@@ -131,7 +132,7 @@ def main(add, xor):
             changed.write_bytes(image)
             check(root, changed, bytes([1, 2]), b"3\n", 0, "MATCH | modeled stdout 330a")
             check(root, changed, bytes([1, 2]), b"3\n", 2, "INCONCLUSIVE | no validated addition path", True)
-        print("PASS 24 file checks and eight protocol controls")
+        print("PASS 25 file checks and eight protocol controls")
 
 
 if __name__ == "__main__":
